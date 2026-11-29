@@ -5,6 +5,26 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.1] - 2026-11-29
+
+### Fixed
+- `/svg-mcp:skill status` and `uninstall` ran `install`: Claude Code substitutes only
+  `$ARGUMENTS`, not `${ARGUMENTS:-…}`. A target you type is no longer overridden either.
+- `svg-mcp --transport http skills …` started the server; `skills` now works after other
+  options, and unknown arguments are still errors.
+- The Claude launcher and SessionStart hook exited silently when an `svg-mcp` on PATH
+  failed `--version`, instead of falling back to `uvx`.
+- `svg-mcp skills install` crashed on an unwritable skills folder; it now reports a skip.
+  Skip warnings go to stderr, and a symlinked skill folder is named as such.
+- A failed update could delete the existing install when the old copy couldn't be put
+  back. It is now kept, and the message says where.
+- Pi: with `SVG_MCP_DEV` set but no `uv`, the skill verb falls back to `uvx`.
+
+### Changed
+- The `svg-authoring` skill regains what the split condensed away: session ownership by
+  transport, the preview trigger phrases, giving the preview URL exactly as returned (it
+  carries the login ticket), and the basic primitives and `import_svg`.
+
 ## [0.12.0-dev.0] - 2026-11-28
 
 ### Added
@@ -205,6 +225,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.0...v0.12.0-dev.1
 [0.12.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0-dev.0
 [0.11.2]: https://github.com/georgeharker/svg-mcp/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/georgeharker/svg-mcp/compare/v0.11.0...v0.11.1
