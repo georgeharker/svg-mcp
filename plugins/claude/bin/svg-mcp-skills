@@ -9,6 +9,12 @@ dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case "${1:-}" in
   ""|--target|--target=*) set -- install "$@" ;;
 esac
+# No target given: this is the Claude Code plugin, so Claude Code's skills folder. A target
+# the user typed (`/svg-mcp:skill status --target agents`) is passed through untouched.
+case " $* " in
+  *" --target "*|*" --target="*) ;;
+  *) set -- "$@" --target claude ;;
+esac
 
 version_ge() { # version_ge A B -> success when the dotted-numeric prefix of A >= B
   local a b i x y

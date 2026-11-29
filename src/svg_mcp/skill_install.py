@@ -115,11 +115,28 @@ def _classify(directory: Path) -> Literal["none", "symlink", "combiner", "ours",
     return "foreign"
 
 
+class StrandedCopy(OSError):
+    """An update failed after the previous copy was moved aside, and it couldn't be moved
+    back. It is kept at ``previous`` (never deleted) so the user can restore it."""
+
+    def __init__(self, directory: Path, previous: Path, cause: OSError) -> None:
+        super().__init__(
+            f"couldn't put the new copy at {directory} ({cause}), nor restore the previous "
+            f"one; it is kept at {previous}: move it back to {directory}"
+        )
+        self.previous = previous
+
+
 def _write_atomically(skill: Skill, directory: Path, marker: dict[str, str]) -> None:
-    """Stage the skill plus its marker in a temporary sibling, then rename it into place."""
+    """Stage the skill plus its marker in a temporary sibling, then rename it into place.
+
+    The temporary folder is removed afterwards UNLESS it holds the only copy of the previous
+    install (the swap failed and the restore failed too): that raises `StrandedCopy` and the
+    folder is left in place."""
     directory.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{directory.name}-", dir=directory.parent))
     previous = staging / "previous"
+    keep_staging = False
     try:
         new = staging / "new"
         for relative, content in skill.files.items():
@@ -131,12 +148,17 @@ def _write_atomically(skill: Skill, directory: Path, marker: dict[str, str]) -> 
             directory.rename(previous)
         try:
             new.rename(directory)
-        except OSError:
+        except OSError as swap_error:
             if previous.exists():
-                previous.rename(directory)
+                try:
+                    previous.rename(directory)
+                except OSError:
+                    keep_staging = True
+                    raise StrandedCopy(directory, previous, swap_error) from swap_error
             raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def install(target: Target, *, skill: Skill | None = None) -> Outcome:
@@ -174,8 +196,10 @@ def install(target: Target, *, skill: Skill | None = None) -> Outcome:
     }
     try:
         _write_atomically(skill, directory, marker)
+    except StrandedCopy as exc:
+        return Outcome("skipped", directory, str(exc))
     except OSError as exc:
-        return Outcome("skipped", directory, f"couldn't write {directory}: {exc}")
+        return Outcome("skipped", directory, f"couldn't write {directory} (left unchanged): {exc}")
     action: Literal["installed", "updated"] = "updated" if kind == "ours" else "installed"
     return Outcome(action, directory, f"{action} {skill.name} at {directory}")
 

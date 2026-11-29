@@ -299,8 +299,8 @@ const SKILL_ACTIONS = ["install", "uninstall", "status"]
 function skillsArgv(action: string): { argv: string[]; missing?: string } {
     const tail = ["skills", action, "--target", "agents"]
     const dev = env("SVG_MCP_DEV")
-    if (dev) {
-        if (!onPath("uv")) return { argv: [], missing: "uv" }
+    if (dev && onPath("uv")) {
+        // A dev checkout when uv can run it; otherwise fall through to the pinned release.
         const project = dev !== "1" && existsSync(dev) ? dev : inRepoSource()
         if (project) return { argv: ["uv", "run", "--project", project, "svg-mcp", ...tail] }
     }

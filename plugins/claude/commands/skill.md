@@ -1,12 +1,12 @@
 ---
 description: Install, update, remove or check svg-mcp's svg-authoring skill for Claude Code
-argument-hint: "[install|uninstall|status]"
+argument-hint: "[install|uninstall|status] [--target claude|agents|all]"
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills:*)
 ---
 
 Run this and report its output to the user in one or two sentences:
 
-!`"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" $ARGUMENTS --target claude`
+!`"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" $ARGUMENTS`
 
 The skill is the full svg-mcp authoring guide (diagrams, charts, themes, styling, text,
 effects, editing, export). It is installed into `$CLAUDE_CONFIG_DIR/skills` (else

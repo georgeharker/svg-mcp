@@ -289,6 +289,11 @@ def _stub(bin_dir: Path, name: str, script: str) -> None:
     ("svg_mcp_stub", "args", "expected"),
     [
         ("exit 1", [], "uvx svg-mcp@{v} skills install --target claude"),
+        (
+            "exit 1",
+            ["status", "--target", "agents"],
+            "uvx svg-mcp@{v} skills status --target agents",
+        ),
         ("echo 'svg-mcp 0.0.1'", ["status"], "uvx svg-mcp@{v} skills status --target claude"),
         (
             'echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"',
@@ -296,7 +301,7 @@ def _stub(bin_dir: Path, name: str, script: str) -> None:
             "path skills uninstall --target claude",
         ),
     ],
-    ids=["broken-path-binary", "too-old", "new-enough"],
+    ids=["broken-path-binary", "user-target", "too-old", "new-enough"],
 )
 def test_claude_launcher_resolution(
     tmp_path: Path, svg_mcp_stub: str, args: list[str], expected: str
@@ -308,7 +313,7 @@ def test_claude_launcher_resolution(
     _stub(bin_dir, "uvx", 'echo "uvx $*"')
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
     done = subprocess.run(
-        ["bash", str(LAUNCHER), *args, "--target", "claude"],
+        ["bash", str(LAUNCHER), *args],
         capture_output=True,
         text=True,
         env=env,
@@ -322,4 +327,56 @@ def test_claude_launcher_resolution(
 def test_claude_command_passes_arguments_through() -> None:
     # Claude Code substitutes $ARGUMENTS only; ${ARGUMENTS:-…} reaches bash verbatim.
     command = (LAUNCHER.parents[1] / "commands" / "skill.md").read_text()
-    assert "$ARGUMENTS --target claude" in command and "${ARGUMENTS" not in command
+    assert '"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" $ARGUMENTS`' in command
+    assert "${ARGUMENTS" not in command
+
+
+def test_a_failed_swap_never_destroys_the_previous_copy(
+    homes: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both the swap and the restore fail (e.g. a concurrent installer): the previous copy
+    must survive in the staging folder, and the message must say where."""
+    skill_install.install("claude")
+    directory = homes / "claude" / "skills" / SKILL
+    (directory / "user-note.md").write_text("keep me")
+    marker = _marker(directory)
+    marker["digest"] = "sha256:" + "0" * 64  # force an update
+    (directory / ".installed-by").write_text(json.dumps(marker))
+
+    real_rename = Path.rename
+
+    def failing_rename(self: Path, target: Path | str) -> Path:
+        if Path(target) == directory:
+            raise OSError(39, "Directory not empty")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing_rename)
+    outcome = skill_install.install("claude")
+    monkeypatch.setattr(Path, "rename", real_rename)
+
+    assert outcome.action == "skipped" and "kept at" in outcome.message
+    kept = Path(outcome.message.split("kept at ")[1].split(":")[0])
+    assert (kept / "user-note.md").read_text() == "keep me"
+
+
+def test_a_failed_swap_with_a_successful_restore_leaves_it_unchanged(
+    homes: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skill_install.install("claude")
+    directory = homes / "claude" / "skills" / SKILL
+    marker = _marker(directory)
+    marker["digest"] = "sha256:" + "0" * 64
+    (directory / ".installed-by").write_text(json.dumps(marker))
+    real_rename = Path.rename
+
+    def fail_new_only(self: Path, target: Path | str) -> Path:
+        if self.name == "new" and Path(target) == directory:
+            raise OSError(39, "Directory not empty")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_new_only)
+    outcome = skill_install.install("claude")
+    monkeypatch.setattr(Path, "rename", real_rename)
+    assert outcome.action == "skipped" and "left unchanged" in outcome.message
+    assert (directory / "SKILL.md").is_file()
+    assert [p.name for p in directory.parent.iterdir()] == [SKILL]  # staging cleaned up
