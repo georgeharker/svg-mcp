@@ -385,4 +385,5 @@ def test_a_failed_swap_with_a_successful_restore_leaves_it_unchanged(
 def test_marker_source_is_the_servers_own_name() -> None:
     """mcp-combiner treats a standalone copy as the same source when the marker's `source`
     equals the server's serverInfo.name (or its config key), so the two must not drift."""
-    assert skill_install.SOURCE == mcp.name
+    server_name, source = mcp.name, skill_install.SOURCE
+    assert source == server_name
