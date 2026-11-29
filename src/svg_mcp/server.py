@@ -6786,12 +6786,15 @@ def main() -> None:
         "skill into a client's skills directory",
         add_help=False,
     )
-    # `skills` takes its own arguments (svg_mcp.skill_install.cli); hand them over verbatim.
-    if sys.argv[1:2] == ["skills"]:
+    # `skills` takes its own arguments (svg_mcp.skill_install.cli): the parser keeps what it
+    # doesn't know, and only `skills` may have any. Any other leftover is an error as before.
+    args, rest = parser.parse_known_args()
+    if args.command == "skills":
         from .skill_install import cli as _skills_cli  # noqa: PLC0415 — CLI-only
 
-        sys.exit(_skills_cli(sys.argv[2:]))
-    args = parser.parse_args()
+        sys.exit(_skills_cli(rest))
+    if rest:
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
     if args.command == "hash-password":
         sys.exit(_hash_password_cli())
 

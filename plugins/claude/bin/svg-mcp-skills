@@ -5,6 +5,11 @@
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# No action given (the slash command passes `$ARGUMENTS`, which may be empty): install.
+case "${1:-}" in
+  ""|--target|--target=*) set -- install "$@" ;;
+esac
+
 version_ge() { # version_ge A B -> success when the dotted-numeric prefix of A >= B
   local a b i x y
   local IFS=.
@@ -26,7 +31,9 @@ fi
 want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' \
   "$dir/.claude-plugin/plugin.json" 2>/dev/null || true)
 if command -v svg-mcp >/dev/null 2>&1; then
-  have="$(svg-mcp --version 2>/dev/null | awk '{print $NF}')"
+  # `|| true`: under pipefail a broken svg-mcp would otherwise end the script here,
+  # silently, instead of falling through to uvx.
+  have="$(svg-mcp --version 2>/dev/null | awk '{print $NF}' || true)"
   if [ -n "$have" ] && { [ -z "$want" ] || version_ge "$have" "$want"; }; then
     exec svg-mcp skills "$@"
   fi

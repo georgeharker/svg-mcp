@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -99,10 +100,12 @@ class Outcome:
         return self.action != "skipped"
 
 
-def _classify(directory: Path) -> Literal["none", "combiner", "ours", "foreign"]:
-    if not directory.exists() and not directory.is_symlink():
+def _classify(directory: Path) -> Literal["none", "symlink", "combiner", "ours", "foreign"]:
+    if directory.is_symlink():
+        return "symlink"  # someone linked it there on purpose: never write through or delete
+    if not directory.exists():
         return "none"
-    marker = read_marker(directory) if directory.is_dir() and not directory.is_symlink() else None
+    marker = read_marker(directory) if directory.is_dir() else None
     if marker is None:
         return "foreign"
     if marker.get("owner") == COMBINER_OWNER:
@@ -148,6 +151,8 @@ def install(target: Target, *, skill: Skill | None = None) -> Outcome:
             directory,
             f"{directory} is managed by mcp-combiner; leaving it alone",
         )
+    if kind == "symlink":
+        return Outcome("skipped", directory, f"{directory} is a symlink; not touching it")
     if kind == "foreign":
         return Outcome(
             "skipped",
@@ -167,7 +172,10 @@ def install(target: Target, *, skill: Skill | None = None) -> Outcome:
         "digest": digest,
         "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    _write_atomically(skill, directory, marker)
+    try:
+        _write_atomically(skill, directory, marker)
+    except OSError as exc:
+        return Outcome("skipped", directory, f"couldn't write {directory}: {exc}")
     action: Literal["installed", "updated"] = "updated" if kind == "ours" else "installed"
     return Outcome(action, directory, f"{action} {skill.name} at {directory}")
 
@@ -184,6 +192,8 @@ def uninstall(target: Target, *, name: str | None = None) -> Outcome:
             directory,
             f"{directory} is managed by mcp-combiner; leaving it alone",
         )
+    if kind == "symlink":
+        return Outcome("skipped", directory, f"{directory} is a symlink; not removing it")
     if kind == "foreign":
         return Outcome(
             "skipped",
@@ -205,6 +215,8 @@ def status(target: Target) -> str:
     if kind == "none":
         return f"{target}: not installed ({directory})"
     marker = read_marker(directory) or {}
+    if kind == "symlink":
+        return f"{target}: {directory} is a symlink, not managed by svg-mcp"
     if kind == "foreign":
         return f"{target}: {directory} exists, not installed by svg-mcp"
     fresh = "up to date" if marker.get("digest") == skill_digest(skill) else "out of date"
@@ -239,6 +251,7 @@ def cli(argv: list[str]) -> int:
     failed = False
     for target in targets:
         outcome = install(target) if args.action == "install" else uninstall(target)
-        print(f"{target}: {outcome.message}")
+        # Skips are warnings: stderr, so scripts can keep stdout for the successes.
+        print(f"{target}: {outcome.message}", file=sys.stdout if outcome.ok else sys.stderr)
         failed = failed or not outcome.ok
     return 1 if failed else 0

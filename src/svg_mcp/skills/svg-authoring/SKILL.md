@@ -24,6 +24,10 @@ Example calls here omit `session_id` and `document_id` for brevity. Every real c
   on every svg-mcp call. Nothing injects it for you and there is no per-connection fallback;
   a call without it is rejected, which is the cue to mint one and retry. Documents live
   under the session until `end_session`. Never end it mid-task.
+- **Who can use a session.** One minted over a handshake-era HTTP connection belongs to that
+  connection and ends with it. One minted on a stateless (2026-era) link can't be bound, so
+  the unguessable id is the capability: don't paste it anywhere public. Over stdio the server
+  serves only you.
 - **Documents are always named.** `create_document(width, height)` returns a `document_id`.
   Pass it on every call that acts on that document. There is no "current" document, even
   when only one is open.
@@ -42,8 +46,11 @@ Example calls here omit `session_id` and `document_id` for brevity. Every real c
    - a grid of values: `add_table` ([tables](references/annotations.md));
    - a consistent look: `load_theme` first and say what things ARE with `role=`/`kind=`
      ([themes](references/themes.md)).
-4. Add content. Each `add_*` returns the node's `{id, tag, name}`; give nodes you'll revisit a
-   `name`. Group with `create_layer` / `create_group`.
+4. Add content: `add_rect` / `add_circle` / `add_path` / `add_text` and the other `add_*`
+   primitives; `boolean` for union, difference and intersection. To change an existing SVG,
+   `import_svg` it, then `find` / `describe_node` and edit in place. Each `add_*` returns the
+   node's `{id, tag, name}`; give nodes you'll revisit a `name`. Group with `create_layer` /
+   `create_group`.
 5. `render_document` and **look at the image**. `outline` shows the tree. Iterate.
 6. When the artwork is complete and the user hasn't said what to do with it, ask: save to a
    file (`export_render`: png, jpeg, webp, pdf, ps, eps, svg), hand back the source
@@ -56,7 +63,9 @@ Never hand over SVG you haven't rendered and looked at.
 - Offer it early, without being asked: as soon as a drawing will take more than a couple of
   calls, call `start_preview(document_id)` and put the exact `url` in your reply ("Live
   preview: <url>, it refreshes on every change"). Also do it whenever the user asks to see
-  the work.
+  the work: "show me", "let me see it", "open a preview", "can I watch".
+- Give the URL **exactly as returned**, never a guessed address: with web login on it carries
+  a short-lived ticket that signs the user's browser in.
 - The page stays on its document. When you start another document, call `start_preview`
   with its id and give the user the new URL. `index` lists the session's documents.
 - The page refreshes on every edit, so don't render for the user's benefit. Render when *you*

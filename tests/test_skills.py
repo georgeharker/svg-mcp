@@ -6,7 +6,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -164,3 +168,158 @@ def test_cli(homes: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "agents: standalone copy" in out and "up to date" in out
     (homes / "claude" / "skills" / SKILL / ".installed-by").unlink()
     assert skill_install.cli(["install", "--target", "claude"]) == 1  # now unmarked: skipped
+
+
+# --- review follow-ups (2026-11-29) ----------------------------------------------
+
+
+def test_skill_name_meets_claude_codes_rule() -> None:
+    # Claude Code drops an MCP skill whose name fails this, without saying so.
+    skill = skill_install.packaged_skill()
+    assert re.fullmatch(r"(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*", skill.name)
+    assert 0 < len(skill.description) <= 1024
+
+
+def test_the_guide_kept_what_the_old_instructions_said() -> None:
+    """Parity guard for the split: phrases a model relies on must survive somewhere in the
+    skill (SKILL.md or a reference)."""
+    skill = skill_install.packaged_skill()
+    text = "\n".join(content.decode() for content in skill.files.values())
+    for phrase in (
+        "create_session",
+        "end_session",
+        "document_id",
+        "exactly as returned",
+        "show me",
+        "stateless",
+        "import_svg",
+        "boolean",
+        "layout_diagram",
+        "add_chart",
+        "add_table",
+        "load_theme",
+        "measure_text",
+        "export_render",
+        "reflow",
+    ):
+        assert phrase in text, phrase
+
+
+def test_symlinked_skill_dir_is_never_written_or_removed(homes: Path) -> None:
+    real = homes / "elsewhere" / SKILL
+    real.mkdir(parents=True)
+    (real / "SKILL.md").write_text("mine")
+    root = homes / "claude" / "skills"
+    root.mkdir(parents=True)
+    (root / SKILL).symlink_to(real)
+    install = skill_install.install("claude")
+    remove = skill_install.uninstall("claude")
+    assert install.action == remove.action == "skipped"
+    assert "symlink" in install.message
+    assert (real / "SKILL.md").read_text() == "mine"
+
+
+def test_symlinked_target_dir_is_followed(homes: Path) -> None:
+    real = homes / "real-skills"
+    real.mkdir()
+    (homes / "claude").mkdir()
+    (homes / "claude" / "skills").symlink_to(real)
+    assert skill_install.install("claude").action == "installed"
+    assert (real / SKILL / "SKILL.md").is_file()
+
+
+def test_unwritable_target_is_reported_not_raised(homes: Path) -> None:
+    root = homes / "claude" / "skills"
+    root.mkdir(parents=True)
+    root.chmod(0o500)
+    try:
+        outcome = skill_install.install("claude")
+    finally:
+        root.chmod(0o700)
+    assert outcome.action == "skipped" and "couldn't write" in outcome.message
+
+
+def test_skip_warnings_go_to_stderr(homes: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    directory = homes / "claude" / "skills" / SKILL
+    directory.mkdir(parents=True)
+    assert skill_install.cli(["install", "--target", "claude"]) == 1
+    captured = capsys.readouterr()
+    assert "not touching it" in captured.err and captured.out == ""
+
+
+def _run_svg_mcp(argv: list[str], home: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / "claude")}
+    return subprocess.run(
+        [sys.executable, "-c", "from svg_mcp.server import main; main()", *argv],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_main_dispatches_skills_after_other_options(tmp_path: Path) -> None:
+    done = _run_svg_mcp(["--transport", "http", "skills", "status", "--target", "agents"], tmp_path)
+    assert done.returncode == 0 and "agents: not installed" in done.stdout
+    bogus = _run_svg_mcp(["--bogus"], tmp_path)
+    assert bogus.returncode == 2 and "unrecognized arguments: --bogus" in bogus.stderr
+
+
+def test_version_line_is_what_the_launchers_parse(tmp_path: Path) -> None:
+    from svg_mcp import __version__
+
+    done = _run_svg_mcp(["--version"], tmp_path)
+    assert done.returncode == 0
+    assert done.stdout.strip() == f"svg-mcp {__version__}"
+    assert done.stdout.split()[-1] == __version__  # awk '{print $NF}'
+
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "plugins" / "claude" / "bin" / "svg-mcp-skills"
+
+
+def _stub(bin_dir: Path, name: str, script: str) -> None:
+    path = bin_dir / name
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize(
+    ("svg_mcp_stub", "args", "expected"),
+    [
+        ("exit 1", [], "uvx svg-mcp@{v} skills install --target claude"),
+        ("echo 'svg-mcp 0.0.1'", ["status"], "uvx svg-mcp@{v} skills status --target claude"),
+        (
+            'echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"',
+            ["uninstall"],
+            "path skills uninstall --target claude",
+        ),
+    ],
+    ids=["broken-path-binary", "too-old", "new-enough"],
+)
+def test_claude_launcher_resolution(
+    tmp_path: Path, svg_mcp_stub: str, args: list[str], expected: str
+) -> None:
+    plugin = json.loads((LAUNCHER.parents[1] / ".claude-plugin" / "plugin.json").read_text())
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "svg-mcp", svg_mcp_stub)
+    _stub(bin_dir, "uvx", 'echo "uvx $*"')
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    done = subprocess.run(
+        ["bash", str(LAUNCHER), *args, "--target", "claude"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == expected.format(v=plugin["version"])
+
+
+def test_claude_command_passes_arguments_through() -> None:
+    # Claude Code substitutes $ARGUMENTS only; ${ARGUMENTS:-…} reaches bash verbatim.
+    command = (LAUNCHER.parents[1] / "commands" / "skill.md").read_text()
+    assert "$ARGUMENTS --target claude" in command and "${ARGUMENTS" not in command

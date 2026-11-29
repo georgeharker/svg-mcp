@@ -174,7 +174,7 @@ except Exception:
   # pinned release rather than limp, so staleness self-heals.
   if command -v svg-mcp >/dev/null 2>&1; then
     local path_ver
-    path_ver="$(svg-mcp --version 2>/dev/null | awk '{print $NF}')"
+    path_ver="$(svg-mcp --version 2>/dev/null | awk '{print $NF}' || true)"
     if [ -n "$path_ver" ] && [ -n "$ver" ] && _version_ge "$path_ver" "$ver"; then
       printf '%s\0' svg-mcp --transport streamable-http --port "$PORT"
       return

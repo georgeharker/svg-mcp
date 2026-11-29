@@ -6,7 +6,7 @@ allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills:*)
 
 Run this and report its output to the user in one or two sentences:
 
-!`"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" ${ARGUMENTS:-install} --target claude`
+!`"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" $ARGUMENTS --target claude`
 
 The skill is the full svg-mcp authoring guide (diagrams, charts, themes, styling, text,
 effects, editing, export). It is installed into `$CLAUDE_CONFIG_DIR/skills` (else
