@@ -5,9 +5,18 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.12.0-dev.4] - 2026-11-30
 
 ### Changed
+- The always-on directive is lighter: the three cues (hand-written SVG, coordinates for
+  structured content, preview early), each with one catch-yourself line, the session and
+  document contract, and a pointer to the `svg-authoring` skill for the detail. About 2.2 KB,
+  down from 5 KB. A test pins the cues and a size cap, so a later trim can't move them into
+  the skill (a skill only loads once the model already thinks of svg-mcp).
+- The release workflows test the tagged commit before publishing: the PyPI release runs the
+  full suite first and refuses a tag that doesn't match `pyproject.toml`; the Pi and OpenCode
+  releases publish only after that suite passes; a dev tag's GitHub release is marked
+  prerelease. Matches cribsheet.
 - `CLAUDE.md.example` is renamed `DIRECTIVE.md`, matching cribsheet: it is the always-on
   directive every plugin injects (Claude Code, Pi, OpenCode), not a Claude-only file. Its
   header now says the detail lives in the `svg-authoring` skill. The plugins still ship it
@@ -249,6 +258,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.4]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.3...v0.12.0-dev.4
 [0.12.0-dev.3]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.2...v0.12.0-dev.3
 [0.12.0-dev.2]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.1...v0.12.0-dev.2
 [0.12.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.0...v0.12.0-dev.1

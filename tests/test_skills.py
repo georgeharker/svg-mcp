@@ -392,3 +392,33 @@ def test_marker_source_is_the_servers_own_name() -> None:
 def test_cli_action_defaults_to_install(homes: Path) -> None:
     assert skill_install.cli(["--target", "agents"]) == 0
     assert (homes / ".agents" / "skills" / SKILL / "SKILL.md").is_file()
+
+
+DIRECTIVE = Path(__file__).resolve().parents[1] / "DIRECTIVE.md"
+
+
+def test_the_directive_keeps_its_cues_always_on() -> None:
+    """The always-on directive must keep the cues that have to fire BEFORE the skill loads
+    (a skill only loads once the model already thinks of svg-mcp), so a later trim can't
+    quietly move them into the skill. Light by design: under a hard size cap."""
+    text = DIRECTIVE.read_text()
+    assert len(text) <= 3000, len(text)
+    for phrase in (
+        "About to write `<svg`",  # cue 1
+        "create_document",
+        "import_svg",
+        "render_document",
+        "About to place boxes, arrows, bars or rows by coordinate",  # cue 2
+        "add_diagram_node",
+        "layout_diagram",
+        "add_chart",
+        "add_table",
+        "More than a couple of calls ahead",  # cue 3
+        "start_preview",
+        "create_session",  # the contract every call depends on
+        "document_id",
+        "svg-authoring",  # where the detail lives
+        "skill://svg-authoring/SKILL.md",
+    ):
+        assert phrase in text, phrase
+    assert text.count("**Catch yourself:**") == 3  # one per cue
