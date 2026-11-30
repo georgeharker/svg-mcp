@@ -5,6 +5,13 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.2] - 2026-11-29
+
+### Changed
+- `svg-mcp skills` with no action installs, matching cribsheet's `crib skills`.
+- The skill installer is kept in diff with cribsheet's: the same code with only the names
+  changed, so fixes port between them.
+
 ## [0.12.0-dev.1] - 2026-11-29
 
 ### Fixed
@@ -225,6 +232,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.2]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.1...v0.12.0-dev.2
 [0.12.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.0...v0.12.0-dev.1
 [0.12.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0-dev.0
 [0.11.2]: https://github.com/georgeharker/svg-mcp/compare/v0.11.1...v0.11.2
