@@ -24,12 +24,34 @@ on:
     tags: ["v*"]
 
 jobs:
+  # The full suite (ci.yml) on the tagged commit, first: nothing is built or
+  # published unless it passes. The plugin release workflows wait for this
+  # verdict too (.github/scripts/wait-for-release-tests.sh), so the suite
+  # runs once per tag.
+  tests:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read # the suite only reads the repo
+
   build:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      # The tag is the release trigger; refuse it when it doesn't match the
+      # version the release commit carries (bump-version.sh writes both).
+      - name: Verify tag matches pyproject version
+        run: |
+          pkg="$(python3 -c 'import tomllib; print(tomllib.load(
+              open("pyproject.toml", "rb"))["project"]["version"])')"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error::tag v$tag does not match pyproject version" \
+              "$pkg; bump with scripts/bump-version.sh"
+            exit 1
+          fi
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.1.0
       - name: Build sdist + wheel
         run: uv build
       - uses: actions/upload-artifact@v4
@@ -71,6 +93,11 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        # --generate-notes auto-builds notes from merged PRs/commits since the previous tag;
-        # the built sdist + wheel are attached as downloadable assets.
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --generate-notes
+        # --generate-notes builds notes from the commits since the previous
+        # tag; the sdist + wheel are attached. A prerelease tag (vX.Y.Z-dev.N,
+        # the dev channel) is marked prerelease so it never becomes "Latest".
+        run: |
+          pre=()
+          case "${GITHUB_REF_NAME}" in *-*) pre=(--prerelease) ;; esac
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "${GITHUB_REF_NAME}" --generate-notes "${pre[@]}"
