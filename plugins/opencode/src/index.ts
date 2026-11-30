@@ -169,6 +169,38 @@ function onPath(cmd: string, env: NodeJS.ProcessEnv): boolean {
     return spawnSync(cmd, ["--version"], { stdio: "ignore", env }).status === 0
 }
 
+// ── an svg-mcp already installed: used when at least this plugin's version ──
+// The same rule as the Claude plugin's launcher and SessionStart hook (and cribsheet's
+// plugins): an explicit override first, then an svg-mcp on PATH only if `svg-mcp --version`
+// is at least the pinned version, else `uvx svg-mcp@<pinned version>`. A stale install is
+// skipped rather than run against a plugin that expects newer behaviour. Versions compare by
+// their dotted-numeric prefix, as the bash `version_ge` does (0.12.0-dev.4 counts as 0.12.0).
+
+function numericPrefix(version: string): number[] {
+    const head = version.match(/^[0-9.]*/)?.[0] ?? ""
+    return head.split(".").slice(0, 3).map((part) => Number.parseInt(part, 10) || 0)
+}
+
+/** True when `have`'s dotted-numeric prefix is >= `want`'s. */
+function versionGe(have: string, want: string): boolean {
+    const a = numericPrefix(have)
+    const b = numericPrefix(want)
+    for (let i = 0; i < 3; i++) {
+        const x = a[i] ?? 0
+        const y = b[i] ?? 0
+        if (x !== y) return x > y
+    }
+    return true
+}
+
+/** True when an `svg-mcp` on PATH reports at least `want` (any version when `want` is empty). */
+function installedNewEnough(want: string, env: NodeJS.ProcessEnv): boolean {
+    const r = spawnSync("svg-mcp", ["--version"], { stdio: "pipe", env, encoding: "utf8" })
+    if (r.error || r.status !== 0) return false
+    const have = (r.stdout ?? "").trim().split(/\s+/).pop() ?? ""
+    return !want || (have !== "" && versionGe(have, want))
+}
+
 // ── svg-mcp serve argv (mirrors the CC hook's _serve_argv) ─────────
 
 /** Resolve the argv that serves svg-mcp over streamable-http, or undefined when
@@ -192,6 +224,11 @@ function resolveServeArgv(
                        "--transport", "streamable-http", "--port", String(port)],
             }
         }
+    }
+    // An explicit version (option or SVG_MCP_VERSION) means exactly that release; otherwise a
+    // current install wins.
+    if (!opts.version && !env.SVG_MCP_VERSION && installedNewEnough(SVG_MCP_TOOL_VERSION, env)) {
+        return { argv: ["svg-mcp", "--transport", "streamable-http", "--port", String(port)] }
     }
     if (!onPath("uvx", env)) return { argv: [], missing: "uvx" }
     const ver = opts.version ?? env.SVG_MCP_VERSION ?? SVG_MCP_TOOL_VERSION
