@@ -5,6 +5,15 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.3] - 2026-11-29
+
+### Fixed
+- Pi: the directive is added as a named system-prompt section (`svg-mcp`) instead of being
+  returned as a whole new prompt. Pi treats a returned prompt as fixed, so skills and
+  sections other extensions added afterwards (such as mcp-combiner's live skills) never
+  reached the model. Older Pi, or a prompt another extension already fixed, still gets the
+  directive appended.
+
 ## [0.12.0-dev.2] - 2026-11-29
 
 ### Changed
@@ -232,6 +241,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.3]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.2...v0.12.0-dev.3
 [0.12.0-dev.2]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.1...v0.12.0-dev.2
 [0.12.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.0...v0.12.0-dev.1
 [0.12.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0-dev.0
