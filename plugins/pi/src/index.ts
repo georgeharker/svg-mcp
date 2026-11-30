@@ -180,6 +180,16 @@ export default function svgMcp(pi: ExtensionAPI): void {
     // ── directive: appended every turn (dup-guarded across turns) ──
     pi.on("before_agent_start", (event) => {
         if (!wantInstructions || !SVG_DIAGRAM_DIRECTIVE) return
+        // A named prompt section where Pi supports it. Returning a systemPrompt instead makes
+        // it a fixed forced text, so changes later handlers make to systemPromptOptions (skills,
+        // other sections) never reach the model; sections are diffed by Pi per turn.
+        const opts = event.systemPromptOptions
+        if (opts && opts.forceSystemPrompt === undefined) {
+            opts.sections = { ...(opts.sections ?? {}), "svg-mcp": SVG_DIAGRAM_DIRECTIVE }
+            return
+        }
+        // Older Pi, or another extension already forced the prompt: append, without
+        // stacking duplicates across turns (the chained prompt carries forward).
         if (DIRECTIVE_MARKER && event.systemPrompt.includes(DIRECTIVE_MARKER)) return
         return { systemPrompt: `${event.systemPrompt}\n\n${SVG_DIAGRAM_DIRECTIVE}` }
     })
