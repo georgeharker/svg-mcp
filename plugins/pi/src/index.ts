@@ -144,8 +144,41 @@ function installedNewEnough(want: string): boolean {
     return !want || (have !== "" && versionGe(have, want))
 }
 
+// ── the pinned release, unless it can't be fetched ──
+// When `uvx svg-mcp@<pin>` can't be fetched (a failed PyPI publish, say), fall back to the
+// latest release with a warning rather than starting no server: the rule every svg-mcp,
+// cribsheet and mcp-combiner plugin follows. The probe is cached per process and also warms
+// uv's cache for the real launch. Only the plugin's own pin falls back; an explicit version
+// the user asked for is used as given.
+const PINNED_PROBE_TIMEOUT_MS = 60_000
+const pinnedFetchableCache = new Map<string, boolean>()
+
+function pinnedFetchable(pin: string): boolean {
+    const known = pinnedFetchableCache.get(pin)
+    if (known !== undefined) return known
+    const r = spawnSync("uvx", [`svg-mcp@${pin}`, "--version"], {
+        stdio: "ignore",
+        env: process.env,
+        timeout: PINNED_PROBE_TIMEOUT_MS,
+    })
+    const ok = !r.error && r.status === 0
+    pinnedFetchableCache.set(pin, ok)
+    return ok
+}
+
+/** The uvx spec to run: an explicit version as given; the plugin's pin when it can be
+ *  fetched; otherwise the latest release plus a warning for the caller to log. */
+function uvxSpec(): { spec: string; warning?: string } {
+    const explicit = env("SVG_MCP_VERSION")
+    if (explicit) return { spec: `svg-mcp@${explicit}` }
+    const pin = SVG_MCP_TOOL_VERSION
+    if (!pin) return { spec: "svg-mcp" }
+    if (pinnedFetchable(pin)) return { spec: `svg-mcp@${pin}` }
+    return { spec: "svg-mcp", warning: `svg-mcp: the pinned release svg-mcp@${pin} could not be fetched; using the latest release instead` }
+}
+
 /** Resolve the argv that serves svg-mcp over streamable-http, or a `missing` runner. */
-function resolveServeArgv(port: string): { argv: string[]; missing?: string } {
+function resolveServeArgv(port: string): { argv: string[]; missing?: string; warning?: string } {
     const dev = env("SVG_MCP_DEV")
     if (dev) {
         if (!onPath("uv")) return { argv: [], missing: "uv" }
@@ -162,9 +195,8 @@ function resolveServeArgv(port: string): { argv: string[]; missing?: string } {
         return { argv: ["svg-mcp", "--transport", "streamable-http", "--port", port] }
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
-    const ver = env("SVG_MCP_VERSION") ?? SVG_MCP_TOOL_VERSION
-    const spec = ver ? `svg-mcp@${ver}` : "svg-mcp"
-    return { argv: ["uvx", spec, "--transport", "streamable-http", "--port", port] }
+    const { spec, warning } = uvxSpec()
+    return { argv: ["uvx", spec, "--transport", "streamable-http", "--port", port], warning }
 }
 
 // ── sharedserver lifecycle ─────────────────────────────────────────
@@ -278,7 +310,7 @@ export default function svgMcp(pi: ExtensionAPI): void {
         }
 
         const port = env("SVG_MCP_PORT") ?? String(DEFAULT_PORT)
-        const { argv, missing } = resolveServeArgv(port)
+        const { argv, missing, warning } = resolveServeArgv(port)
         if (missing) {
             log(
                 "error",
@@ -286,6 +318,7 @@ export default function svgMcp(pi: ExtensionAPI): void {
             )
             return
         }
+        if (warning) log("warn", warning)
 
         const grace = env("PI_SVG_MCP_GRACE") ?? DEFAULT_GRACE
         const useArgs = [
@@ -342,7 +375,7 @@ function completeVerbs(prefix: string): AutocompleteItem[] | null {
 // under SVG_MCP_DEV, else an installed svg-mcp if new enough, else `uvx svg-mcp@<pinned>`.
 const SKILL_ACTIONS = ["install", "uninstall", "status"]
 
-function skillsArgv(action: string): { argv: string[]; missing?: string } {
+function skillsArgv(action: string): { argv: string[]; missing?: string; warning?: string } {
     const tail = ["skills", action, "--target", "agents"]
     const dev = env("SVG_MCP_DEV")
     if (dev && onPath("uv")) {
@@ -354,8 +387,8 @@ function skillsArgv(action: string): { argv: string[]; missing?: string } {
         return { argv: ["svg-mcp", ...tail] }
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
-    const ver = env("SVG_MCP_VERSION") ?? SVG_MCP_TOOL_VERSION
-    return { argv: ["uvx", ver ? `svg-mcp@${ver}` : "svg-mcp", ...tail] }
+    const { spec, warning } = uvxSpec()
+    return { argv: ["uvx", spec, ...tail], warning }
 }
 
 function runSkills(ctx: ExtensionCommandContext, action: string): void {
@@ -364,7 +397,8 @@ function runSkills(ctx: ExtensionCommandContext, action: string): void {
         notify(`svg-mcp skill: unknown action "${action}". Try: ${SKILL_ACTIONS.join(", ")}`, "warn")
         return
     }
-    const { argv, missing } = skillsArgv(action)
+    const { argv, missing, warning } = skillsArgv(action)
+    if (warning) notify(warning, "warn")
     if (missing) {
         notify(`svg-mcp skill: \`${missing}\` not on PATH; install uv (https://docs.astral.sh/uv/)`, "error")
         return

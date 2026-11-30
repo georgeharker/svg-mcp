@@ -162,7 +162,33 @@ _version_ge() { # _version_ge A B -> success when dotted-numeric prefix of A >= 
   return 0
 }
 
-_serve_argv() {
+_installed_new_enough() { # $1 = version -> an svg-mcp on PATH at least that new
+  command -v svg-mcp >/dev/null 2>&1 || return 1
+  local path_ver
+  path_ver="$(svg-mcp --version 2>/dev/null | awk '{print $NF}' || true)"
+  [ -n "$path_ver" ] && _version_ge "$path_ver" "$1"
+}
+
+_plugin_version() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as fh:
+        print(json.load(fh)["version"])
+except Exception:
+    print("")
+' "$dir/.claude-plugin/plugin.json" 2>/dev/null || true
+}
+
+# Whether `uvx svg-mcp@<pin>` can be fetched. When the pinned release can't be (a failed
+# PyPI publish, say), the hook falls back to the latest release with a warning rather than
+# starting no server: the same rule as every svg-mcp, cribsheet and mcp-combiner plugin.
+# The probe also warms uv's cache for the real launch.
+_pinned_fetchable() { # $1 = version
+  uvx "svg-mcp@$1" --version >/dev/null 2>&1
+}
+
+_serve_argv() { # $1 = "latest" to use the unpinned release (the pinned one can't be fetched)
   local project ver
   if [ -n "${SVG_MCP_DEV:-}" ]; then
     if [ -d "$SVG_MCP_DEV" ]; then project="$SVG_MCP_DEV"; else project="$dir"; fi
@@ -170,29 +196,18 @@ _serve_argv() {
       --transport streamable-http --port "$PORT"
     return
   fi
-  ver=$(python3 -c '
-import json, sys
-try:
-    with open(sys.argv[1]) as fh:
-        print(json.load(fh)["version"])
-except Exception:
-    print("")
-' "$dir/.claude-plugin/plugin.json" 2>/dev/null || true)
+  ver="$(_plugin_version)"
 
   # An svg-mcp already on PATH wins when it is at least the version this plugin ships
   # against — it is the user's own `uv tool install`, and costs no fetch. Previously
   # this went straight to uvx, silently ignoring it. Too old and we fall through to the
   # pinned release rather than limp, so staleness self-heals.
-  if command -v svg-mcp >/dev/null 2>&1; then
-    local path_ver
-    path_ver="$(svg-mcp --version 2>/dev/null | awk '{print $NF}' || true)"
-    if [ -n "$path_ver" ] && [ -n "$ver" ] && _version_ge "$path_ver" "$ver"; then
-      printf '%s\0' svg-mcp --transport streamable-http --port "$PORT"
-      return
-    fi
+  if [ -n "$ver" ] && _installed_new_enough "$ver"; then
+    printf '%s\0' svg-mcp --transport streamable-http --port "$PORT"
+    return
   fi
 
-  if [ -n "$ver" ]; then
+  if [ -n "$ver" ] && [ "${1:-}" != latest ]; then
     printf '%s\0' uvx "svg-mcp@${ver}" --transport streamable-http --port "$PORT"
   else
     printf '%s\0' uvx svg-mcp --transport streamable-http --port "$PORT"
@@ -291,7 +306,15 @@ if [ -z "${SVG_MCP_DEV:-}" ] && ! command -v uvx >/dev/null 2>&1; then
   exit 0
 fi
 
+# _serve_argv runs in a subshell, so the fetch probe (and its warning) happens out here.
+_release=pinned
+_pin="$(_plugin_version)"
+if [ -z "${SVG_MCP_DEV:-}" ] && [ -n "$_pin" ] && ! _installed_new_enough "$_pin" \
+   && ! _pinned_fetchable "$_pin"; then
+  _release=latest
+  warn "svg-mcp: the pinned release svg-mcp@${_pin} could not be fetched; using the latest release instead."
+fi
 argv=()
-while IFS= read -r -d '' a; do argv+=("$a"); done < <(_serve_argv)
+while IFS= read -r -d '' a; do argv+=("$a"); done < <(_serve_argv "$_release")
 "$ss" use "$NAME" --pid "$PPID" --grace-period 1h -- "${argv[@]}" >/dev/null 2>&1 || true
 exit 0

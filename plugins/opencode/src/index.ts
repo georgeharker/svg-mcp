@@ -201,6 +201,28 @@ function installedNewEnough(want: string, env: NodeJS.ProcessEnv): boolean {
     return !want || (have !== "" && versionGe(have, want))
 }
 
+// ── the pinned release, unless it can't be fetched ──
+// When `uvx svg-mcp@<pin>` can't be fetched (a failed PyPI publish, say), fall back to the
+// latest release with a warning rather than starting no server: the rule every svg-mcp,
+// cribsheet and mcp-combiner plugin follows. The probe is cached per process and also warms
+// uv's cache for the real launch. Only the plugin's own pin falls back; an explicit version
+// the user asked for is used as given.
+const PINNED_PROBE_TIMEOUT_MS = 60_000
+const pinnedFetchableCache = new Map<string, boolean>()
+
+function pinnedFetchable(pin: string, env: NodeJS.ProcessEnv): boolean {
+    const known = pinnedFetchableCache.get(pin)
+    if (known !== undefined) return known
+    const r = spawnSync("uvx", [`svg-mcp@${pin}`, "--version"], {
+        stdio: "ignore",
+        env,
+        timeout: PINNED_PROBE_TIMEOUT_MS,
+    })
+    const ok = !r.error && r.status === 0
+    pinnedFetchableCache.set(pin, ok)
+    return ok
+}
+
 // ── svg-mcp serve argv (mirrors the CC hook's _serve_argv) ─────────
 
 /** Resolve the argv that serves svg-mcp over streamable-http, or undefined when
@@ -209,7 +231,7 @@ function resolveServeArgv(
     opts: Options,
     env: NodeJS.ProcessEnv,
     port: number,
-): { argv: string[]; missing?: string } {
+): { argv: string[]; missing?: string; warning?: string } {
     const dev = opts.dev ?? env.SVG_MCP_DEV
     if (dev) {
         if (!onPath("uv", env)) return { argv: [], missing: "uv" }
@@ -231,9 +253,14 @@ function resolveServeArgv(
         return { argv: ["svg-mcp", "--transport", "streamable-http", "--port", String(port)] }
     }
     if (!onPath("uvx", env)) return { argv: [], missing: "uvx" }
-    const ver = opts.version ?? env.SVG_MCP_VERSION ?? SVG_MCP_TOOL_VERSION
-    const spec = ver ? `svg-mcp@${ver}` : "svg-mcp"
-    return { argv: ["uvx", spec, "--transport", "streamable-http", "--port", String(port)] }
+    const explicit = opts.version ?? env.SVG_MCP_VERSION
+    const pin = SVG_MCP_TOOL_VERSION
+    let spec = "svg-mcp"
+    let warning: string | undefined
+    if (explicit) spec = `svg-mcp@${explicit}`  // what the user asked for, as given
+    else if (pin && pinnedFetchable(pin, env)) spec = `svg-mcp@${pin}`
+    else if (pin) warning = `svg-mcp: the pinned release svg-mcp@${pin} could not be fetched; using the latest release instead`
+    return { argv: ["uvx", spec, "--transport", "streamable-http", "--port", String(port)], warning }
 }
 
 // ── sharedserver lifecycle (ported) ────────────────────────────────
@@ -454,11 +481,12 @@ const SvgMcpPlugin: Plugin = async ({ client }, options) => {
         const msg = "sharedserver binary not found; set `binary`/`$SHAREDSERVER_BIN`, or use manage:false"
         log("error", msg); toast("error", msg); return hooks
     }
-    const { argv, missing } = resolveServeArgv(opts, env, port)
+    const { argv, missing, warning } = resolveServeArgv(opts, env, port)
     if (missing) {
         const msg = `\`${missing}\` not on PATH; install uv (https://docs.astral.sh/uv/), or use manage:false`
         log("error", msg); toast("error", msg); return hooks
     }
+    if (warning) { log("warn", warning); toast("warning", warning) }
 
     const useArgs = [
         "use", name,

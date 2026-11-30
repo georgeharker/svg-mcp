@@ -422,3 +422,40 @@ def test_the_directive_keeps_its_cues_always_on() -> None:
     ):
         assert phrase in text, phrase
     assert text.count("**Catch yourself:**") == 3  # one per cue
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_claude_launcher_falls_back_to_latest_when_the_pin_cant_be_fetched(
+    tmp_path: Path,
+) -> None:
+    """The pinned release can't be fetched (a failed PyPI publish, say): use the latest
+    release with a warning rather than nothing. The rule every plugin follows."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # uvx refuses the pinned spec's --version probe, serves everything else.
+    _stub(
+        bin_dir,
+        "uvx",
+        'case "$1" in svg-mcp@*) [ "$2" = --version ] && exit 1 ;; esac\necho "uvx $*"',
+    )
+    done = subprocess.run(
+        ["bash", str(LAUNCHER), "status"],
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "uvx svg-mcp skills status --target claude"
+    assert "could not be fetched; using the latest release" in done.stderr
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_claude_hook_probes_the_pin_outside_the_argv_subshell() -> None:
+    """The hook's _serve_argv runs in a subshell, so the fetch probe and its warning must
+    happen in the main shell, where warn() reaches the payload's systemMessage."""
+    hook = (LAUNCHER.parents[1] / "hooks" / "session-start.sh").read_text()
+    main = hook[hook.index("# _serve_argv runs in a subshell") :]
+    assert "_pinned_fetchable" in main and "warn " in main
+    assert '_serve_argv "$_release"' in main
