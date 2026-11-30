@@ -5,6 +5,15 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.6] - 2026-11-30
+
+### Fixed
+- Every plugin (the Claude launcher and SessionStart hook, Pi, OpenCode) falls back to the
+  latest release, with a warning, when the pinned release can't be fetched (a failed PyPI
+  publish, say), instead of starting no server. The Claude hook reports it in the session
+  message; Pi logs it; OpenCode logs it and shows a toast. An explicit `SVG_MCP_VERSION` is
+  used as given. The same rule as cribsheet's and mcp-combiner's plugins.
+
 ## [0.12.0-dev.5] - 2026-11-30
 
 ### Fixed
@@ -273,6 +282,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.6]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.5...v0.12.0-dev.6
 [0.12.0-dev.5]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.4...v0.12.0-dev.5
 [0.12.0-dev.4]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.3...v0.12.0-dev.4
 [0.12.0-dev.3]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.2...v0.12.0-dev.3
