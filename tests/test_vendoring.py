@@ -1,7 +1,7 @@
 """The plugin instruction copies must stay regular files, in lockstep with their source.
 
 npm packs and Claude plugin installs don't reliably preserve symlinks, so the
-``plugins/*/instructions.txt`` files are REGULAR-FILE COPIES of ``CLAUDE.md.example`` —
+``plugins/*/instructions.txt`` files are REGULAR-FILE COPIES of ``DIRECTIVE.md`` —
 re-synced by ``scripts/bump-version.sh`` on every release. These tests pin both halves of
 that contract: real files, and byte-identical to the source they were copied from.
 """
@@ -10,12 +10,12 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "CLAUDE.md.example"
+SOURCE = ROOT / "DIRECTIVE.md"
 PLUGINS = ("claude", "opencode", "pi")
 
 
 def test_the_source_directive_exists() -> None:
-    assert SOURCE.is_file(), "CLAUDE.md.example is the plugin directives' source of truth"
+    assert SOURCE.is_file(), "DIRECTIVE.md is the plugin directives' source of truth"
 
 
 def test_every_plugin_carries_a_byte_identical_regular_file_copy() -> None:
@@ -28,7 +28,7 @@ def test_every_plugin_carries_a_byte_identical_regular_file_copy() -> None:
             "reliably preserve symlinks, so the vendored copy would break on install"
         )
         assert path.read_text() == source, (
-            f"{path} drifted from CLAUDE.md.example; re-sync it "
+            f"{path} drifted from DIRECTIVE.md; re-sync it "
             "(scripts/bump-version.sh re-copies on any bump)"
         )
 

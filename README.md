@@ -367,6 +367,11 @@ store exactly as separate processes did.
 The first session pays a one-time resolve/build cost; later sessions attach to the warm
 server and start immediately.
 
+Prefer to wire it by hand? Copy [`DIRECTIVE.md`](https://github.com/georgeharker/svg-mcp/blob/main/DIRECTIVE.md)
+(the always-on directive every plugin injects) into your global
+`$CLAUDE_CONFIG_DIR/CLAUDE.md`, or your client's equivalent: it is what keeps the habit in
+context (tool descriptions alone load too late to form it).
+
 ## Install as an OpenCode plugin
 
 The OpenCode counterpart lives in [`plugins/opencode`](https://github.com/georgeharker/svg-mcp/tree/main/plugins/opencode)

@@ -212,7 +212,7 @@ for i in "${!MANIFESTS[@]}"; do write_ver "${MANIFESTS[$i]}" "${TARGETS[$i]}" "$
 echo "updated ${#MANIFESTS[@]} manifests -> $new"
 
 # Both plugins ship instructions.txt as a REAL FILE copied from
-# CLAUDE.md.example — never a symlink. Marketplace installs copy the plugin
+# DIRECTIVE.md — never a symlink. Marketplace installs copy the plugin
 # subtree out of the repo into a cache with no repo root, so a ../../ symlink
 # arrives dangling (whether it survives or is dereferenced at install is
 # undocumented copy behavior — it failed for mcp-companion 0.10.x, where the
@@ -222,11 +222,11 @@ echo "updated ${#MANIFESTS[@]} manifests -> $new"
 # write THROUGH it instead.)
 INSTRS=()
 for _plugdir in "$ROOT/plugins/claude" "$ROOT/plugins/opencode" "$ROOT/plugins/pi"; do
-  [ -d "$_plugdir" ] && [ -f "$ROOT/CLAUDE.md.example" ] || continue
+  [ -d "$_plugdir" ] && [ -f "$ROOT/DIRECTIVE.md" ] || continue
   rm -f "$_plugdir/instructions.txt"
-  cp "$ROOT/CLAUDE.md.example" "$_plugdir/instructions.txt"
+  cp "$ROOT/DIRECTIVE.md" "$_plugdir/instructions.txt"
   INSTRS+=("$_plugdir/instructions.txt")
-  echo "  synced ${_plugdir#"$ROOT"/}/instructions.txt from CLAUDE.md.example"
+  echo "  synced ${_plugdir#"$ROOT"/}/instructions.txt from DIRECTIVE.md"
 done
 # The Pi package ships CHANGELOG.md (its package.json changelogPath) — a real copy for the
 # same reason as instructions.txt; its npm prepack copies it again as a belt.

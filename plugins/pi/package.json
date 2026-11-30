@@ -26,7 +26,7 @@
         "build": "node ./node_modules/typescript/bin/tsc",
         "clean": "rm -rf dist",
         "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
-        "prepack": "node -e \"const fs = require('fs'); fs.copyFileSync('../../CLAUDE.md.example', './instructions.txt'); fs.copyFileSync('../../CHANGELOG.md', './CHANGELOG.md')\"",
+        "prepack": "node -e \"const fs = require('fs'); fs.copyFileSync('../../DIRECTIVE.md', './instructions.txt'); fs.copyFileSync('../../CHANGELOG.md', './CHANGELOG.md')\"",
         "prepublishOnly": "npm run clean && npm run build"
     },
     "keywords": [

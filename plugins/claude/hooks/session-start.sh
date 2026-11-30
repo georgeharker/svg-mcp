@@ -40,7 +40,7 @@ URL="http://127.0.0.1:${PORT}/mcp"
 # hand-writing raw SVG XML. Emitted as SessionStart additionalContext on EVERY exit path
 # (the combiner and missing-binary branches exit early, so a trap is used instead of a
 # tail fall-through), mirroring the sibling cribsheet plugin's instructions.txt pattern.
-# Canonical source: CLAUDE.md.example at the repo root. instructions.txt is a
+# Canonical source: DIRECTIVE.md at the repo root. instructions.txt is a
 # committed COPY of it, re-synced by scripts/bump-version.sh — never a symlink:
 # marketplace installs copy the plugin subtree into a cache with no repo root,
 # where a ../../ symlink dangles and this hook silently emits nothing (that bit

@@ -5,6 +5,14 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- `CLAUDE.md.example` is renamed `DIRECTIVE.md`, matching cribsheet: it is the always-on
+  directive every plugin injects (Claude Code, Pi, OpenCode), not a Claude-only file. Its
+  header now says the detail lives in the `svg-authoring` skill. The plugins still ship it
+  as `instructions.txt`.
+
 ## [0.12.0-dev.3] - 2026-11-29
 
 ### Fixed

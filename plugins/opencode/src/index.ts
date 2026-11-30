@@ -91,7 +91,7 @@ const SVG_MCP_TOOL_VERSION = "0.12.0-dev.3"
 // ── the diagram-authoring directive ────────────────────────────────
 // Appended to the system prompt so the agent reaches for svg-mcp's tools instead of
 // hand-writing SVG XML (the analogue of the Claude Code plugin's SessionStart
-// additionalContext). Canonical source: CLAUDE.md.example at the repo root.
+// additionalContext). Canonical source: DIRECTIVE.md at the repo root.
 // instructions.txt at this package's root is a committed real copy of it — never a
 // symlink (a ../../ link dangles in install caches that copy only the plugin subtree)
 // — re-synced by scripts/bump-version.sh at every release, with the npm `prepack`

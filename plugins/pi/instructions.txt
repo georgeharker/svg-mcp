@@ -2,8 +2,9 @@
 
 <!-- Canonical reach-for-svg-mcp directive. Copy into your global
      $CLAUDE_CONFIG_DIR/CLAUDE.md, or let an svg-mcp plugin inject it each session
-     (injected as a regular-file copy). It directs *approach*; the MCP tool
-     descriptions carry the mechanics. -->
+     (the plugins copy this file). It is the always-on part: the cues. The detail
+     (diagrams, charts, themes, styling, text, effects, editing, export) is the
+     `svg-authoring` skill, which svg-mcp serves and installs. -->
 
 Four rules. Each fires on a **cue you can catch yourself in the middle of**, not on a
 topic you have to remember to think about. That's deliberate: you will not remember to

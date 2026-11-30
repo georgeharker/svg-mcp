@@ -15,7 +15,7 @@
         "build": "node ./node_modules/typescript/bin/tsc",
         "clean": "rm -rf dist",
         "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
-        "prepack": "node -e \"require('fs').copyFileSync('../../CLAUDE.md.example', './instructions.txt')\"",
+        "prepack": "node -e \"require('fs').copyFileSync('../../DIRECTIVE.md', './instructions.txt')\"",
         "prepublishOnly": "npm run clean && npm run build"
     },
     "keywords": [
