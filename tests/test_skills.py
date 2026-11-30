@@ -387,3 +387,8 @@ def test_marker_source_is_the_servers_own_name() -> None:
     equals the server's serverInfo.name (or its config key), so the two must not drift."""
     server_name, source = mcp.name, skill_install.SOURCE
     assert source == server_name
+
+
+def test_cli_action_defaults_to_install(homes: Path) -> None:
+    assert skill_install.cli(["--target", "agents"]) == 0
+    assert (homes / ".agents" / "skills" / SKILL / "SKILL.md").is_file()

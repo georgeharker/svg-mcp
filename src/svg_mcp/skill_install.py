@@ -12,7 +12,11 @@ Follows mcp-combiner's skills-distribution contract
   svg-mcp is updated; anything unmarked (user-authored) or from another source is skipped
   with a warning;
 - writes go to a temporary sibling directory that is renamed into place, so a reader never
-  sees a half-written skill.
+  sees a half-written skill; a failed update never deletes the previous copy.
+
+KEEP IN DIFF with cribsheet's ``crib/skill_install.py``: the two files are the same
+installer with only the names changed (package, server, skill, CLI name), so a fix in one
+ports to the other by diff. Change both together.
 """
 
 from __future__ import annotations
@@ -258,7 +262,9 @@ def cli(argv: list[str]) -> int:
         prog="svg-mcp skills",
         description="Install svg-mcp's svg-authoring skill into a client's skills directory.",
     )
-    parser.add_argument("action", choices=["install", "uninstall", "status"])
+    parser.add_argument(
+        "action", nargs="?", default="install", choices=["install", "uninstall", "status"]
+    )
     parser.add_argument(
         "--target",
         choices=[*TARGETS, "all"],
