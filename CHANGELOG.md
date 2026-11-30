@@ -5,6 +5,21 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.5] - 2026-11-30
+
+### Fixed
+- The Claude SessionStart hook always exits 0. An abort under `set -e` used to pass its
+  non-zero status on, and Claude Code documents hook JSON as processed only on exit 0. The
+  directive is still emitted, and the abort is reported in the payload's message. Same as
+  cribsheet's hook.
+- The Pi and OpenCode plugins use an `svg-mcp` already on PATH when it is at least the
+  plugin's version, as the Claude launcher does, and otherwise `uvx` at the pinned version.
+  They never used an installed `svg-mcp` before. An explicit `SVG_MCP_VERSION` still means
+  exactly that release.
+- OpenCode's MCP health check keeps re-checking for up to 30 seconds before reporting a
+  failure, so a first run that fetches svg-mcp through `uvx` isn't reported as failed while
+  it is still starting.
+
 ## [0.12.0-dev.4] - 2026-11-30
 
 ### Changed
@@ -258,6 +273,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.5]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.4...v0.12.0-dev.5
 [0.12.0-dev.4]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.3...v0.12.0-dev.4
 [0.12.0-dev.3]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.2...v0.12.0-dev.3
 [0.12.0-dev.2]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.1...v0.12.0-dev.2

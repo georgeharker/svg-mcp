@@ -323,16 +323,29 @@ function scheduleProcessHealthCheck(
     }, delayMs).unref()
 }
 
+/** How long the MCP health check keeps re-checking before it reports a problem: a first run
+ *  fetches svg-mcp through uvx, which can take ~10 s cold, so a single check at 5 s would
+ *  report a server that is merely still starting as failed. */
+const MCP_HEALTH_GIVE_UP_MS = 30_000
+const MCP_HEALTH_RETRY_MS = 5_000
+
 function scheduleMcpHealthCheck(
     client: OcClient, mcpName: string, log: LogFn, toast: ToastFn, delayMs: number,
+    waitedMs = 0,
 ) {
     setTimeout(() => {
+        const waited = waitedMs + delayMs
+        const retry = () => {
+            if (waited >= MCP_HEALTH_GIVE_UP_MS) return false
+            scheduleMcpHealthCheck(client, mcpName, log, toast, MCP_HEALTH_RETRY_MS, waited)
+            return true
+        }
         client.mcp
             .status()
             .then((res) => {
                 const st = res.data?.[mcpName]
                 if (!st) {
-                    log("warn", `${mcpName}: not present in OpenCode mcp status yet`)
+                    if (!retry()) log("warn", `${mcpName}: not present in OpenCode mcp status yet`)
                     return
                 }
                 switch (st.status) {
@@ -341,14 +354,15 @@ function scheduleMcpHealthCheck(
                         toast("success", `${mcpName}: connected`)
                         break
                     case "failed":
-                        toast("error", `${mcpName}: failed — ${st.error ?? "unknown error"}`)
+                        // Possibly still starting (a cold uvx fetch): re-check before reporting.
+                        if (!retry()) toast("error", `${mcpName}: failed — ${st.error ?? "unknown error"}`)
                         break
                     case "needs_auth":
                     case "needs_client_registration":
                         toast("warning", `${mcpName}: ${st.status}`)
                         break
                     default:
-                        log("info", `${mcpName}: status ${st.status}`)
+                        if (!retry()) log("info", `${mcpName}: status ${st.status}`)
                 }
             })
             .catch((err: unknown) => {

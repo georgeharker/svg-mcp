@@ -84,7 +84,18 @@ _emit_instructions() {
     fi
   fi
 }
-trap _emit_instructions EXIT
+# Always exit 0: Claude Code documents SessionStart hook JSON as processed only on exit 0
+# (2.1.330 still reads it on exit 1, but that is undocumented), so an abort under set -e
+# must not cost the directive. The abort is reported in the payload's systemMessage
+# instead. A function, not a quoted trap string, so linters see the variable's origin.
+# Same as cribsheet's hook.
+_on_exit() {
+  local rc=$?  # first statement: the status the hook was exiting with
+  [ "$rc" -eq 0 ] || warn "svg-mcp: session-start aborted (exit $rc)"
+  _emit_instructions
+  exit 0
+}
+trap _on_exit EXIT
 
 _truthy() {
   case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
