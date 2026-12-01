@@ -85,23 +85,30 @@ fi
 # the user's own `uv tool install svg-mcp`, and no fetch. Too old and we fall through to
 # the pinned release rather than limp. Every svg-mcp on PATH is considered, skipping
 # this launcher itself (same name) should its directory be on PATH.
-while IFS= read -r _real; do
+# The loop only PICKS; the exec happens after it. Its list is read on fd 3, not stdin: a
+# `done < <(...)` redirect would also become the exec'd svg-mcp's stdin, so input piped
+# into the launcher would be swallowed (same fix as cribsheet's bin/crib).
+_pick=""
+while IFS= read -r -u 3 _real; do
   if ! [ -x "$_real" ] || [ "$_real" -ef "$0" ]; then continue; fi
   # at most 5 s: an svg-mcp that hangs counts as unusable (macOS has no timeout(1)).
   # Through a file, not a pipe: a killed svg-mcp's own children could hold a pipe open.
   _pv=""
   if _out="$(mktemp "${TMPDIR:-/tmp}/svg-mcp-ver.XXXXXX")"; then
-    "$_real" --version >"$_out" 2>/dev/null & _p=$!
+    "$_real" --version >"$_out" 2>/dev/null </dev/null & _p=$!
     ( sleep 5; kill "$_p" 2>/dev/null ) >/dev/null 2>&1 & _k=$!
     if wait "$_p" 2>/dev/null; then _pv="$(awk '{print $NF}' "$_out")"; fi
     { kill "$_k"; wait "$_k"; } 2>/dev/null || true  # reaped quietly
     rm -f "$_out"
   fi
   if [ -n "$_pv" ] && { [ -z "$_ver" ] || _version_ge "$_pv" "$_ver"; }; then
-    _run path "$_real" "$@"
+    _pick="$_real"
   fi
   break  # the first real svg-mcp on PATH is the one a shell would run
-done < <(type -ap svg-mcp 2>/dev/null || true)
+done 3< <(type -ap svg-mcp 2>/dev/null || true)
+if [ -n "$_pick" ]; then
+  _run path "$_pick" "$@"
+fi
 
 if ! command -v uvx >/dev/null 2>&1; then
   # probe mode: say there's no route (the hook reports it). Not `_run none true`, which

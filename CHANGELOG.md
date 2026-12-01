@@ -34,6 +34,7 @@ released together under one version. The format follows
 - `SVG_MCP_DEV` without `uv` falls through to the release in every plugin, instead of Pi's
   and OpenCode's server launch refusing to start.
 - The launcher looks past itself on PATH (it is also named `svg-mcp`) to a real install.
+  Input piped into the launcher reaches the svg-mcp it runs.
 
 ## [0.12.0] - 2026-11-30
 

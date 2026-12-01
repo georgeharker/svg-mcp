@@ -414,6 +414,30 @@ def test_the_launcher_skips_itself_on_path(tmp_path: Path) -> None:
 
 
 @needs_bash
+@pytest.mark.parametrize("route", ["path", "pinned"])
+def test_piped_input_reaches_svg_mcp(tmp_path: Path, route: str) -> None:
+    """Input piped into the launcher reaches the svg-mcp it runs, on every route. The PATH
+    walk once read its list on stdin, which the exec'd binary then inherited."""
+    reader = 'if [ "$1" = --version ]; then echo "svg-mcp 99.0.0"; exit 0; fi; echo "got: $(cat)"'
+    uvx = 'if [ "$2" = --version ]; then exit 0; fi; echo "got: $(cat)"'
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "uvx", uvx)
+    if route == "path":
+        _stub(bin_dir, "svg-mcp", reader)
+    done = subprocess.run(
+        ["bash", str(LAUNCHER), "import"],
+        input="the body\n",
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        timeout=30,
+        check=False,
+    )
+    assert done.stdout.strip() == "got: the body", done.stderr
+
+
+@needs_bash
 def test_a_hung_installed_svg_mcp_counts_as_unusable(tmp_path: Path) -> None:
     """--version is bounded at 5 s (macOS has no timeout(1)): a hung install falls through
     to the pin instead of hanging the launcher, and /svg-mcp:skill with it."""
