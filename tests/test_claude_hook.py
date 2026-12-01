@@ -115,3 +115,25 @@ def test_nothing_runnable_warns_and_does_not_launch(tmp_path: Path) -> None:
     payload, calls = _run_launch(tmp_path, 2, "none")
     assert "no uvx to fetch one" in str(payload["systemMessage"])
     assert "use svg-mcp" not in calls
+
+
+def test_a_slow_probe_does_not_stall_session_start(tmp_path: Path) -> None:
+    """The fallback probe is bounded at 5 s, as cribsheet's: a cold fetch must not hold up
+    the session. Timing out means no warning, and the launch still happens."""
+    import time
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    ss = bin_dir / "sharedserver"
+    ss.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n[ "$1" = check ] && exit 2\nexit 0\n')
+    launcher = bin_dir / "svg-mcp"
+    launcher.write_text('#!/bin/sh\n[ -n "$SVG_MCP_LAUNCHER_PROBE" ] && exec sleep 60\nexit 0\n')
+    for f in (ss, launcher):
+        f.chmod(0o755)
+    start = time.monotonic()
+    done = _run(f"NAME=svg-mcp\nPORT=7731\n{_launch_block()}", tmp_path)
+    assert time.monotonic() - start < 15
+    assert done.returncode == 0
+    assert "systemMessage" not in json.loads(done.stdout)
+    assert "use svg-mcp" in log.read_text()

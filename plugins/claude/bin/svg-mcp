@@ -67,9 +67,18 @@ if [ -n "${SVG_MCP_DEV:-}" ] && command -v uv >/dev/null 2>&1; then
   fi
 fi
 
-# An explicit release is never second-guessed: no PATH, no fallback.
-if [ -n "${SVG_MCP_VERSION:-}" ] && command -v uvx >/dev/null 2>&1; then
-  _run version uvx "svg-mcp@${SVG_MCP_VERSION}" "$@"
+# An explicit release is never second-guessed: no PATH, no fallback. Without uvx it can't
+# be fetched, so nothing runs (rather than quietly running some other version).
+if [ -n "${SVG_MCP_VERSION:-}" ]; then
+  if command -v uvx >/dev/null 2>&1; then
+    _run version uvx "svg-mcp@${SVG_MCP_VERSION}" "$@"
+  fi
+  # probe mode: say there's no route (the hook reports it). Not `_run none true`, which
+  # outside probe mode would exec true and exit 0 before the message below.
+  if [ -n "${SVG_MCP_LAUNCHER_PROBE:-}" ]; then echo none; exit 0; fi
+  echo "svg-mcp: SVG_MCP_VERSION=${SVG_MCP_VERSION} needs uvx to fetch that release." >&2
+  echo "  Install uv (https://docs.astral.sh/uv/), or unset SVG_MCP_VERSION." >&2
+  exit 127
 fi
 
 # An svg-mcp on PATH wins when it is at least the version this plugin ships against:
@@ -77,8 +86,17 @@ fi
 # the pinned release rather than limp. Every svg-mcp on PATH is considered, skipping
 # this launcher itself (same name) should its directory be on PATH.
 while IFS= read -r _real; do
-  [ -x "$_real" ] && [ ! "$_real" -ef "$0" ] || continue
-  _pv="$("$_real" --version 2>/dev/null | awk '{print $NF}' || true)"
+  if ! [ -x "$_real" ] || [ "$_real" -ef "$0" ]; then continue; fi
+  # at most 5 s: an svg-mcp that hangs counts as unusable (macOS has no timeout(1)).
+  # Through a file, not a pipe: a killed svg-mcp's own children could hold a pipe open.
+  _pv=""
+  if _out="$(mktemp "${TMPDIR:-/tmp}/svg-mcp-ver.XXXXXX")"; then
+    "$_real" --version >"$_out" 2>/dev/null & _p=$!
+    ( sleep 5; kill "$_p" 2>/dev/null ) >/dev/null 2>&1 & _k=$!
+    if wait "$_p" 2>/dev/null; then _pv="$(awk '{print $NF}' "$_out")"; fi
+    { kill "$_k"; wait "$_k"; } 2>/dev/null || true  # reaped quietly
+    rm -f "$_out"
+  fi
   if [ -n "$_pv" ] && { [ -z "$_ver" ] || _version_ge "$_pv" "$_ver"; }; then
     _run path "$_real" "$@"
   fi
@@ -86,6 +104,8 @@ while IFS= read -r _real; do
 done < <(type -ap svg-mcp 2>/dev/null || true)
 
 if ! command -v uvx >/dev/null 2>&1; then
+  # probe mode: say there's no route (the hook reports it). Not `_run none true`, which
+  # outside probe mode would exec true and exit 0 before the message below.
   if [ -n "${SVG_MCP_LAUNCHER_PROBE:-}" ]; then echo none; exit 0; fi
   echo "svg-mcp: no usable 'svg-mcp' found, and uvx is unavailable to fetch it." >&2
   echo "  Install uv (https://docs.astral.sh/uv/) — the plugin then needs nothing else —" >&2

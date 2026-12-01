@@ -260,12 +260,14 @@ fi
 # Say so when the launcher would fall back to the latest release because the pinned one
 # can't be fetched (it runs in the background, where its choice is otherwise invisible).
 # Only when this session starts the server: attaching to a running one (sharedserver
-# check: 0 active, 1 grace) needs no probe. Bounded: a cold fetch must not stall startup.
+# check: 0 active, 1 grace) needs no probe. Bounded at 5 s, as cribsheet's: on a cold cache
+# only the probe is killed, the uvx fetch carries on warming the cache, and a timeout just
+# means no warning this session. A cold fetch must not stall startup.
 # The probe also says when nothing can run (no usable svg-mcp and no uvx), which an
 # installed svg-mcp makes fine without uv, so uvx is not required up front.
 _ss_rc=0; "$ss" check "$NAME" >/dev/null 2>&1 || _ss_rc=$?
 if [[ "$_ss_rc" -gt 1 ]]; then
-  case "$(SVG_MCP_LAUNCHER_PROBE=1 _bounded 30 "$launcher")" in
+  case "$(SVG_MCP_LAUNCHER_PROBE=1 _bounded 5 "$launcher")" in
     latest)
       warn "svg-mcp: this plugin's pinned svg-mcp release could not be fetched; trying the latest release." ;;
     none)

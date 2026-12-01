@@ -163,12 +163,13 @@ const pinnedFallbackWarning = (pin: string) =>
     `svg-mcp: the pinned release svg-mcp@${pin} could not be fetched; trying the latest release`
 
 /** The uvx argv for `tail`: an explicit version as given; the plugin's pin through the
- *  self-deciding launcher; plain `svg-mcp` when there is no pin. */
-function uvxArgv(explicit: string | undefined, tail: string[]): string[] {
-    if (explicit) return ["uvx", `svg-mcp@${explicit}`, ...tail]
+ *  self-deciding launcher (`pinned`: worth the background fallback check); plain `svg-mcp`
+ *  when there is no pin. */
+function uvxArgv(explicit: string | undefined, tail: string[]): { argv: string[]; pinned?: boolean } {
+    if (explicit) return { argv: ["uvx", `svg-mcp@${explicit}`, ...tail] }
     const pin = SVG_MCP_TOOL_VERSION
-    if (!pin) return ["uvx", "svg-mcp", ...tail]
-    return ["sh", "-c", PIN_LAUNCHER, "svg-mcp-launcher", pin, ...tail]
+    if (!pin) return { argv: ["uvx", "svg-mcp", ...tail] }
+    return { argv: ["sh", "-c", PIN_LAUNCHER, "svg-mcp-launcher", pin, ...tail], pinned: true }
 }
 
 /** Without blocking: probe the pin and call `warn` if uvx ran and couldn't fetch it. A probe
@@ -176,7 +177,8 @@ function uvxArgv(explicit: string | undefined, tail: string[]): string[] {
 function pinnedProbeWarning(env: NodeJS.ProcessEnv, warn: (msg: string) => void): void {
     const pin = SVG_MCP_TOOL_VERSION
     if (!pin) return
-    const child = spawn("uvx", [`svg-mcp@${pin}`, "--version"], { stdio: "ignore", env })
+    const child = spawn("uvx", [`svg-mcp@${pin}`, "--version"],
+        { stdio: "ignore", env, timeout: 120_000 })  // a stalled uvx never outlives the host
     child.on("error", () => {})
     child.on("exit", (code, signal) => {
         if (signal === null && code !== null && code !== 0) warn(pinnedFallbackWarning(pin))
@@ -185,7 +187,7 @@ function pinnedProbeWarning(env: NodeJS.ProcessEnv, warn: (msg: string) => void)
 }
 
 /** Resolve the argv that serves svg-mcp over streamable-http, or a `missing` runner. */
-function resolveServeArgv(port: string): { argv: string[]; missing?: string } {
+function resolveServeArgv(port: string): { argv: string[]; missing?: string; pinned?: boolean } {
     const dev = env("SVG_MCP_DEV")
     // A checkout when uv can run it; otherwise fall through (as bin/svg-mcp and the skill verb do).
     if (dev && onPath("uv")) {
@@ -202,7 +204,7 @@ function resolveServeArgv(port: string): { argv: string[]; missing?: string } {
         return { argv: ["svg-mcp", "--transport", "streamable-http", "--port", port] }
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
-    return { argv: uvxArgv(env("SVG_MCP_VERSION"), ["--transport", "streamable-http", "--port", port]) }
+    return uvxArgv(env("SVG_MCP_VERSION"), ["--transport", "streamable-http", "--port", port])
 }
 
 // ── sharedserver lifecycle ─────────────────────────────────────────
@@ -316,7 +318,7 @@ export default function svgMcp(pi: ExtensionAPI): void {
         }
 
         const port = env("SVG_MCP_PORT") ?? String(DEFAULT_PORT)
-        const { argv, missing } = resolveServeArgv(port)
+        const { argv, missing, pinned } = resolveServeArgv(port)
         if (missing) {
             log(
                 "error",
@@ -343,7 +345,7 @@ export default function svgMcp(pi: ExtensionAPI): void {
         installProcessCleanup()
         // Only when this session is STARTING the server (sharedserver check: 0 active, 1 in
         // grace) does the pinned-release warning matter; attaching sessions pay nothing.
-        if (argv[0] === "sh") {
+        if (pinned) {
             const pre = spawnSync(binary, ["check", name], { stdio: "ignore", env: process.env, timeout: 5_000 })
             if (pre.status !== 0 && pre.status !== 1) pinnedProbeWarning(process.env, (m) => log("warn", m))
         }
@@ -386,7 +388,7 @@ function completeVerbs(prefix: string): AutocompleteItem[] | null {
 // under SVG_MCP_DEV, else an installed svg-mcp if new enough, else `uvx svg-mcp@<pinned>`.
 const SKILL_ACTIONS = ["install", "uninstall", "status"]
 
-function skillsArgv(action: string): { argv: string[]; missing?: string } {
+function skillsArgv(action: string): { argv: string[]; missing?: string; pinned?: boolean } {
     const tail = ["skills", action, "--target", "agents"]
     const dev = env("SVG_MCP_DEV")
     if (dev && onPath("uv")) {
@@ -399,7 +401,7 @@ function skillsArgv(action: string): { argv: string[]; missing?: string } {
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
     // The launcher's own fallback warning arrives on stderr, which the verb reports.
-    return { argv: uvxArgv(env("SVG_MCP_VERSION"), tail) }
+    return uvxArgv(env("SVG_MCP_VERSION"), tail)
 }
 
 function runSkills(ctx: ExtensionCommandContext, action: string): void {

@@ -78,7 +78,7 @@ so they apply across every client. Pi-extension toggles use `PI_SVG_MCP_*`.
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `SVG_MCP_PORT` | `7731` | HTTP port svg-mcp serves on. |
-| `SVG_MCP_VERSION` | `0.12.0` | Pin the PyPI release (`uvx svg-mcp@<v>`). Kept in lockstep with this package's release by `scripts/bump-version.sh`. |
+| `SVG_MCP_VERSION` | — | Use exactly that PyPI release (`uvx svg-mcp@<v>`): no installed svg-mcp, no fallback to the latest. Unset, the plugin runs a new-enough installed svg-mcp, else the release it was built against. |
 | `SVG_MCP_DEV` | — | Dev checkout for `uv run --project <dir>` (a path, or `1` for in-repo source). |
 | `PI_SVG_MCP_NAME` | `svg-mcp` | `sharedserver` instance name. |
 | `PI_SVG_MCP_GRACE` | `1h` | `sharedserver` grace period. |

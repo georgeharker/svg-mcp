@@ -54,6 +54,7 @@ class Resolved(TypedDict):
     pin: str
     argv: list[str]
     missing: NotRequired[str]
+    pinned: NotRequired[bool]
 
 
 def _dist(flavour: str) -> Path:
@@ -190,3 +191,15 @@ def test_the_uvx_launch_falls_back_to_the_latest(
     last = done.stdout.strip().splitlines()[-1]
     assert last.startswith(picked) and last.endswith(" ".join(SERVE))
     assert ("trying the latest release" in done.stderr) is warned
+
+
+@FLAVOURS
+def test_only_the_pinned_route_is_flagged_for_the_fallback_check(
+    tmp_path: Path, flavour: str
+) -> None:
+    """The background fallback warning keys on an explicit `pinned` flag, not argv[0]."""
+    assert _resolve(tmp_path, flavour).get("pinned") is True
+    explicit = _resolve(tmp_path, flavour, env={"SVG_MCP_VERSION": "0.11.2"})
+    assert "pinned" not in explicit
+    installed = _resolve(tmp_path, flavour, svg_mcp='echo "svg-mcp 99.0.0"')
+    assert "pinned" not in installed

@@ -5,7 +5,7 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.12.1] - 2026-12-01
+## [0.12.1] - 2026-11-30
 
 ### Changed
 - One launcher decides which svg-mcp the Claude Code plugin runs: `bin/svg-mcp` (replacing
@@ -26,8 +26,11 @@ released together under one version. The format follows
   the pin.
 - The Claude hook no longer refuses to start without `uv` when a new-enough `svg-mcp` is
   installed; it warns only when nothing can run. Its fallback check runs only when this
-  session starts the server, and gives up after 30 seconds.
-- Checks of an installed `svg-mcp --version` give up after 5 seconds.
+  session starts the server, and gives up after 5 seconds (the download carries on).
+- Checks of an installed `svg-mcp --version` give up after 5 seconds, so a hung install
+  can't hang the launcher or `/svg-mcp:skill`.
+- `SVG_MCP_VERSION` without `uv` no longer runs some other installed version: nothing runs,
+  and the hook says why.
 - `SVG_MCP_DEV` without `uv` falls through to the release in every plugin, instead of Pi's
   and OpenCode's server launch refusing to start.
 - The launcher looks past itself on PATH (it is also named `svg-mcp`) to a real install.

@@ -336,8 +336,16 @@ needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash
         ("exit 1", UVX_OK, "uvx svg-mcp@{v} skills status"),
         ("echo 'svg-mcp 0.0.1'", UVX_OK, "uvx svg-mcp@{v} skills status"),
         ("echo 'not a version'", UVX_OK, "uvx svg-mcp@{v} skills status"),
-        ('echo "svg-mcp {v}"; [ "$1" = skills ] && echo "path $*"', UVX_OK, "path skills status"),
-        ('echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"', None, "path skills status"),
+        (
+            'echo "svg-mcp {v}"; if [ "$1" = skills ]; then echo "path $*"; fi',
+            UVX_OK,
+            "path skills status",
+        ),
+        (
+            'echo "svg-mcp 99.0.0"; if [ "$1" = skills ]; then echo "path $*"; fi',
+            None,
+            "path skills status",
+        ),
         (None, UVX_NO_PIN, "uvx svg-mcp skills status"),
     ],
     ids=[
@@ -398,11 +406,42 @@ def test_the_launcher_skips_itself_on_path(tmp_path: Path) -> None:
     done = _launch(
         tmp_path,
         ["skills", "status"],
-        svg_mcp='echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"',
+        svg_mcp='echo "svg-mcp 99.0.0"; if [ "$1" = skills ]; then echo "path $*"; fi',
         path_prefix=[LAUNCHER.parent],
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip().splitlines()[-1] == "path skills status"
+
+
+@needs_bash
+def test_a_hung_installed_svg_mcp_counts_as_unusable(tmp_path: Path) -> None:
+    """--version is bounded at 5 s (macOS has no timeout(1)): a hung install falls through
+    to the pin instead of hanging the launcher, and /svg-mcp:skill with it."""
+    import time
+
+    start = time.monotonic()
+    done = _launch(tmp_path, ["skills", "status"], svg_mcp="exec sleep 60")
+    assert time.monotonic() - start < 20
+    assert done.stdout.strip().splitlines()[-1] == f"uvx svg-mcp@{PIN} skills status"
+
+
+@needs_bash
+def test_an_explicit_version_without_uvx_runs_nothing(tmp_path: Path) -> None:
+    """SVG_MCP_VERSION is never second-guessed: without uvx it can't be fetched, so neither
+    an installed svg-mcp of another version nor anything else runs."""
+    env = {"SVG_MCP_VERSION": "0.11.2"}
+    done = _launch(
+        tmp_path, ["skills", "status"], svg_mcp='echo "svg-mcp 99.0.0"', uvx=None, extra_env=env
+    )
+    assert done.returncode == 127 and "needs uvx" in done.stderr
+    probe = _launch(
+        tmp_path,
+        ["--version"],
+        svg_mcp='echo "svg-mcp 99.0.0"',
+        uvx=None,
+        extra_env={**env, "SVG_MCP_LAUNCHER_PROBE": "1"},
+    )
+    assert probe.stdout.strip() == "none"
 
 
 @needs_bash
