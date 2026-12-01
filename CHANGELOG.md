@@ -5,6 +5,19 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0-dev.7] - 2026-11-30
+
+### Documentation
+- How to install the svg-authoring skill when svg-mcp runs without mcp-combiner: a new
+  README section (the CLI, `/svg-mcp:skill` in Claude Code, `/svg-mcp skill` in Pi, the
+  shell command for OpenCode, where each target installs, and that a new skill loads from
+  the next session), pointers from each install section, and a skill section in the Pi and
+  OpenCode READMEs. Behind mcp-combiner the combiner handles it, and the installer leaves
+  the combiner's copy alone.
+- The Pi and OpenCode READMEs describe which svg-mcp runs as it now does: an installed
+  svg-mcp at least the plugin's version, else the pinned release, else the latest with a
+  warning.
+
 ## [0.12.0-dev.6] - 2026-11-30
 
 ### Fixed
@@ -282,6 +295,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.0-dev.7]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.6...v0.12.0-dev.7
 [0.12.0-dev.6]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.5...v0.12.0-dev.6
 [0.12.0-dev.5]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.4...v0.12.0-dev.5
 [0.12.0-dev.4]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.3...v0.12.0-dev.4

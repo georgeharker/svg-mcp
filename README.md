@@ -325,19 +325,45 @@ own MCP instructions are a short preamble that points at it.
   resources `skill://svg-authoring/SKILL.md` and `skill://svg-authoring/references/*.md`, plus
   `skills/list` / `skills/get` on 2026-era sessions. Behind mcp-combiner the URIs gain the
   server's prefix: `skill://svg-mcp/svg-authoring/SKILL.md`.
-- **Installed on disk** for clients that load skills from a folder. mcp-combiner syncs it
-  for every enabled server. Without the combiner, install it yourself:
+- **Installed on disk** for clients that load skills from a folder: see below. Behind
+  mcp-combiner you don't need to.
 
-  ```bash
-  svg-mcp skills install                  # both targets
-  svg-mcp skills install --target claude  # $CLAUDE_CONFIG_DIR/skills, else ~/.claude/skills
-  svg-mcp skills install --target agents  # ~/.agents/skills (Pi, OpenCode)
-  svg-mcp skills status | uninstall
-  ```
+### Installing the skill (svg-mcp without mcp-combiner)
 
-  or `/svg-mcp:skill` in Claude Code and `/svg-mcp skill` in Pi. Each installed copy carries a
-  `.installed-by` marker; the installer leaves a copy managed by mcp-combiner alone, and
-  skips any folder it didn't install.
+When you run svg-mcp on its own, through its plugins or by hand, install the skill once
+yourself. Use the command that matches your client:
+
+| client | command | installs into |
+|---|---|---|
+| Claude Code (plugin) | `/svg-mcp:skill` | `$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills` |
+| Pi (extension) | `/svg-mcp skill` | `~/.agents/skills` |
+| OpenCode, or any shell | `svg-mcp skills install --target agents` | `~/.agents/skills` |
+
+The CLI behind all three:
+
+```bash
+svg-mcp skills install                  # both targets (the same as --target all)
+svg-mcp skills install --target claude  # $CLAUDE_CONFIG_DIR/skills, else ~/.claude/skills
+svg-mcp skills install --target agents  # ~/.agents/skills (Pi, OpenCode)
+svg-mcp skills status                   # installed? current? which version?
+svg-mcp skills uninstall [--target …]   # remove what this installed
+```
+
+- **No `svg-mcp` on PATH?** `uvx svg-mcp skills install` runs the same thing. The slash
+  commands find svg-mcp the way their plugin launches the server.
+- **The slash commands take the same arguments:** `/svg-mcp:skill status`,
+  `/svg-mcp skill uninstall`, `/svg-mcp:skill install --target all`.
+- **Re-run `install` after upgrading svg-mcp** to update the copy; `status` tells you when it
+  is out of date.
+- **A newly installed skill loads from the client's next session**, not the current one.
+
+Each installed copy carries a `.installed-by` marker. The installer only ever updates or
+removes a copy it installed: it skips any folder it didn't install.
+
+**Behind mcp-combiner** the combiner handles the skill for you. Pi loads it live in each chat;
+Claude Code and OpenCode get it synced to disk at session start. The standalone installer
+leaves the combiner's copy alone, so running it there does nothing harmful, but you don't
+need to.
 
 ## Install as a Claude Code plugin
 
@@ -367,6 +393,9 @@ store exactly as separate processes did.
 The first session pays a one-time resolve/build cost; later sessions attach to the warm
 server and start immediately.
 
+Then run **`/svg-mcp:skill`** once to install the svg-authoring skill (it loads from the next
+session); see [Installing the skill](#installing-the-skill-svg-mcp-without-mcp-combiner).
+
 Prefer to wire it by hand? Copy [`DIRECTIVE.md`](https://github.com/georgeharker/svg-mcp/blob/main/DIRECTIVE.md)
 (the always-on directive every plugin injects) into your global
 `$CLAUDE_CONFIG_DIR/CLAUDE.md`, or your client's equivalent: it is what keeps the habit in
@@ -387,6 +416,10 @@ server behind it. Full options (`port`, `gracePeriod`, `dev`, `manage`, …) are
 plugin's [README](https://github.com/georgeharker/svg-mcp/blob/main/plugins/opencode/README.md). The same `MCP_COMBINER` /
 `MCP_COMBINER_SERVES_SVG_MCP` switch below applies — the OpenCode plugin honours it too.
 
+OpenCode has no skill command, so install the svg-authoring skill from a shell:
+`svg-mcp skills install --target agents` (or `uvx svg-mcp skills install --target agents`).
+See [Installing the skill](#installing-the-skill-svg-mcp-without-mcp-combiner).
+
 ## Install as a Pi extension
 
 [Pi](https://pi.dev) has no MCP of its own, so it needs **[`pi-mcp-adapter`](https://pi.dev/packages/pi-mcp-adapter)**
@@ -401,6 +434,9 @@ Load the extension by symlink into `~/.pi/agent/extensions/`, a local path under
 [README](https://github.com/georgeharker/svg-mcp/blob/main/plugins/pi/README.md). The same `MCP_COMBINER` /
 `MCP_COMBINER_SERVES_SVG_MCP` stand-down applies — when combiner-served the extension
 injects the directive only (no `mcp.json` needed; you register the combiner instead).
+
+Run **`/svg-mcp skill`** once to install the svg-authoring skill into `~/.agents/skills` (it
+loads from the next session); see [Installing the skill](#installing-the-skill-svg-mcp-without-mcp-combiner).
 
 ### If a combiner already serves svg-mcp
 

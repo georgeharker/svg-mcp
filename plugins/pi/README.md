@@ -20,8 +20,10 @@ Pi has no MCP of its own. Two pieces give it svg-mcp:
    speaks MCP; it reads its own `mcp.json`. **Install it too**
    (`pi install npm:pi-mcp-adapter`).
 2. **This extension** — the process + directive half:
-   - **Run svg-mcp** on `session_start` via `sharedserver use … -- uvx svg-mcp@<v>
-     --transport streamable-http --port …`, refcounted and shared across clients (its
+   - **Run svg-mcp** on `session_start` via `sharedserver use … -- <svg-mcp> --transport
+     streamable-http --port …`, where `<svg-mcp>` is an installed `svg-mcp` at least this
+     plugin's version, else `uvx svg-mcp@<v>` (the latest release, with a warning, if that
+     pinned release can't be fetched), refcounted and shared across clients (its
      cold start — numpy + pillow — is paid once); released on `session_shutdown` when
      `reason === "quit"`.
    - **Inject the directive** on `before_agent_start` (analogue of CC's
@@ -49,6 +51,24 @@ cp plugins/pi/mcp.json.example ~/.config/mcp/mcp.json   # standalone only
 ```
 
 Build-free live dev: `pi -e ./plugins/pi/src/index.ts`.
+
+## The svg-authoring skill
+
+svg-mcp's full authoring guide is the `svg-authoring` skill. Standalone (no mcp-combiner),
+install it once from Pi:
+
+```text
+/svg-mcp skill            # install (or update) into ~/.agents/skills
+/svg-mcp skill status     # installed? current?
+/svg-mcp skill uninstall
+```
+
+It runs `svg-mcp skills <action> --target agents`, found the way the server is. A newly
+installed skill loads from the next Pi session. Re-run it after upgrading svg-mcp.
+
+Behind mcp-combiner you don't need this: the combiner loads the skill live in each chat, and
+the installer leaves the combiner's copy alone. More in the
+[main README](https://github.com/georgeharker/svg-mcp#installing-the-skill-svg-mcp-without-mcp-combiner).
 
 ## Configuration
 

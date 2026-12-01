@@ -41,9 +41,14 @@ Mirrors the Claude Code hook:
 
 | mode | argv |
 |---|---|
-| default | `uvx svg-mcp@<version> --transport streamable-http --port <port>` (pinned) |
 | `SVG_MCP_DEV=<dir>` | `uv run --project <dir> svg-mcp …` (a dev checkout) |
 | `SVG_MCP_DEV=1` | `uv run --project <repo> svg-mcp …` (in-repo source, if resolvable) |
+| `version` option or `SVG_MCP_VERSION` | `uvx svg-mcp@<that version> …`, exactly as given |
+| an `svg-mcp` on PATH at least this plugin's version | `svg-mcp --transport streamable-http --port <port>` |
+| otherwise | `uvx svg-mcp@<version> --transport streamable-http --port <port>` (pinned) |
+
+If the pinned release can't be fetched (a failed PyPI publish, say), the plugin runs the
+latest release instead and says so in a toast and the log.
 
 The default pin is this package's version, kept in lockstep with the svg-mcp
 PyPI release — so a plugin version and the served code match. (Every published
@@ -76,6 +81,25 @@ With options (all optional — defaults shown):
   ]
 }
 ```
+
+## The svg-authoring skill
+
+svg-mcp's full authoring guide is the `svg-authoring` skill. OpenCode reads skills from
+`~/.agents/skills`, and this plugin has no command for it, so standalone (no mcp-combiner)
+install it once from a shell:
+
+```sh
+svg-mcp skills install --target agents   # or: uvx svg-mcp skills install --target agents
+svg-mcp skills status                    # installed? current?
+svg-mcp skills uninstall --target agents
+```
+
+A newly installed skill loads from the next OpenCode session. Re-run `install` after
+upgrading svg-mcp.
+
+Behind mcp-combiner you don't need this: the combiner syncs the skill at session start, and
+the installer leaves the combiner's copy alone. More in the
+[main README](https://github.com/georgeharker/svg-mcp#installing-the-skill-svg-mcp-without-mcp-combiner).
 
 ## Options
 
