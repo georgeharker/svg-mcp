@@ -455,15 +455,25 @@ It is a **machine-wide toggle**, not per-session: it must be set before Claude C
 and the registry it drives is global. Both directions converge — setting it removes our
 entry, unsetting it re-adds — but a change lands in the **next** session.
 
-### Running a local checkout (development)
+### Which svg-mcp the plugins run
 
-By default the plugin serves `uvx svg-mcp@<plugin version>` — the published release, pinned so
-the marketplace version and the served code agree. To serve your own working tree instead:
+Every plugin (Claude Code, Pi, OpenCode) picks the svg-mcp to run by the same rule, the
+first that applies:
 
-```sh
-export SVG_MCP_DEV=~/Development/svg-mcp   # a checkout to run via `uv run --project`
-export SVG_MCP_DEV=1                       # or: the plugin's own bundled copy
-```
+| | runs |
+|---|---|
+| `SVG_MCP_DEV=<checkout>` (and `uv` installed) | `uv run --project <checkout> svg-mcp` — your working tree |
+| `SVG_MCP_DEV=1` | the same, for the repo the plugin sits in (a clone, not a marketplace install) |
+| `SVG_MCP_VERSION=<v>` | `uvx svg-mcp@<v>`, exactly that release |
+| an `svg-mcp` on PATH at least the plugin's version | that one, e.g. your `uv tool install svg-mcp` |
+| otherwise | `uvx svg-mcp@<plugin version>`, the release the plugin was built against |
+| …if that release can't be fetched | the latest release, with a warning |
+
+An installed svg-mcp older than the plugin is skipped rather than run against a plugin that
+expects newer behaviour. The choice is made when the server starts, so sessions that attach
+to a running server don't wait on it. In Claude Code the rule lives in the plugin's
+`bin/svg-mcp` launcher, which `/svg-mcp:skill` uses too; Pi and OpenCode apply it themselves.
+The same rule as cribsheet's and mcp-combiner's plugins.
 
 `SVG_MCP_PORT` (default `7731`) moves both the registered URL and the server's bind port.
 

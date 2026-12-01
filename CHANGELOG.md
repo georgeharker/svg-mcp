@@ -5,6 +5,33 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] - 2026-12-01
+
+### Changed
+- One launcher decides which svg-mcp the Claude Code plugin runs: `bin/svg-mcp` (replacing
+  `bin/svg-mcp-skills`) holds the whole rule, and both the SessionStart hook and
+  `/svg-mcp:skill` use it. The hook hands it to sharedserver, so the choice is made only when
+  the server actually starts; sessions that attach to a running server no longer resolve
+  anything. The same shape as cribsheet's `bin/crib`.
+- `/svg-mcp:skill` runs `bin/svg-mcp skills --target claude $ARGUMENTS`: a target you type
+  still wins, and no action still means install.
+- README: one "Which svg-mcp the plugins run" section describes the rule for every plugin.
+
+### Fixed
+- Pi and OpenCode no longer wait at startup while the pinned release downloads (up to a
+  minute on a cold cache). The launched command decides between the pinned and the latest
+  release itself, and the fallback warning comes from a background check, run only when
+  this session is starting the server.
+- A slow download is never mistaken for a missing release, so a slow link no longer drops
+  the pin.
+- The Claude hook no longer refuses to start without `uv` when a new-enough `svg-mcp` is
+  installed; it warns only when nothing can run. Its fallback check runs only when this
+  session starts the server, and gives up after 30 seconds.
+- Checks of an installed `svg-mcp --version` give up after 5 seconds.
+- `SVG_MCP_DEV` without `uv` falls through to the release in every plugin, instead of Pi's
+  and OpenCode's server launch refusing to start.
+- The launcher looks past itself on PATH (it is also named `svg-mcp`) to a real install.
+
 ## [0.12.0] - 2026-11-30
 
 Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in detail.
@@ -328,6 +355,7 @@ Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in 
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.12.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0
 [0.12.0-dev.6]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.5...v0.12.0-dev.6
 [0.12.0-dev.5]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.4...v0.12.0-dev.5

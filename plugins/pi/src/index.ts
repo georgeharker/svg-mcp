@@ -26,7 +26,7 @@
 // entry — see mcp.json.example and the README; static, and unnecessary when
 // combiner-served. The sharedserver resolution is ported from plugins/opencode.
 
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -98,7 +98,7 @@ function combinerServes(name: string): boolean {
 }
 
 function onPath(cmd: string): boolean {
-    return spawnSync(cmd, ["--version"], { stdio: "ignore", env: process.env }).status === 0
+    return spawnSync(cmd, ["--version"], { stdio: "ignore", env: process.env, timeout: 5_000 }).status === 0
 }
 
 /** Repo-root guess for `SVG_MCP_DEV=1` — three levels up from dist/index.js
@@ -138,54 +138,57 @@ function versionGe(have: string, want: string): boolean {
 
 /** True when an `svg-mcp` on PATH reports at least `want` (any version when `want` is empty). */
 function installedNewEnough(want: string): boolean {
-    const r = spawnSync("svg-mcp", ["--version"], { stdio: "pipe", env: process.env, encoding: "utf8" })
+    const r = spawnSync("svg-mcp", ["--version"], { stdio: "pipe", env: process.env, encoding: "utf8", timeout: 5_000 })
     if (r.error || r.status !== 0) return false
     const have = (r.stdout ?? "").trim().split(/\s+/).pop() ?? ""
     return !want || (have !== "" && versionGe(have, want))
 }
 
 // ── the pinned release, unless it can't be fetched ──
-// When `uvx svg-mcp@<pin>` can't be fetched (a failed PyPI publish, say), fall back to the
-// latest release with a warning rather than starting no server: the rule every svg-mcp,
-// cribsheet and mcp-combiner plugin follows. The probe is cached per process and also warms
-// uv's cache for the real launch. Only the plugin's own pin falls back; an explicit version
-// the user asked for is used as given.
-const PINNED_PROBE_TIMEOUT_MS = 60_000
-const pinnedFetchableCache = new Map<string, boolean>()
+// When `uvx svg-mcp@<pin>` can't be fetched (a failed PyPI publish, say), try the latest
+// release with a warning rather than starting no server: the rule every svg-mcp, cribsheet
+// and mcp-combiner plugin follows. The plugin never waits on uvx for this: the uvx route is
+// ONE command that decides for itself when it runs (like the Claude launcher), so a slow cold
+// fetch is just slow, never a failure. The visible warning comes from pinnedProbeWarning(), a
+// background run of the same probe started only when this plugin is starting the server.
+// Only the plugin's own pin falls back; an explicit version is used as given.
+const PIN_LAUNCHER = [
+    'pin="$1"; shift',
+    'if uvx "svg-mcp@$pin" --version >/dev/null 2>&1; then exec uvx "svg-mcp@$pin" "$@"; fi',
+    'echo "svg-mcp: the pinned release svg-mcp@$pin could not be fetched; trying the latest release" >&2',
+    'exec uvx svg-mcp "$@"',
+].join("\n")
 
-function pinnedFetchable(pin: string): boolean {
-    const known = pinnedFetchableCache.get(pin)
-    if (known !== undefined) return known
-    const r = spawnSync("uvx", [`svg-mcp@${pin}`, "--version"], {
-        stdio: "ignore",
-        env: process.env,
-        timeout: PINNED_PROBE_TIMEOUT_MS,
-    })
-    // A timeout means the fetch is slow (a cold cache), not that the pin is missing: keep the
-    // pin and stay quiet; the real launch finishes the fetch. Only a uvx that ran and failed
-    // to resolve it falls back to the latest release.
-    const timedOut = r.error !== undefined && "code" in r.error && r.error.code === "ETIMEDOUT"
-    const ok = timedOut || (!r.error && r.status === 0)
-    pinnedFetchableCache.set(pin, ok)
-    return ok
+const pinnedFallbackWarning = (pin: string) =>
+    `svg-mcp: the pinned release svg-mcp@${pin} could not be fetched; trying the latest release`
+
+/** The uvx argv for `tail`: an explicit version as given; the plugin's pin through the
+ *  self-deciding launcher; plain `svg-mcp` when there is no pin. */
+function uvxArgv(explicit: string | undefined, tail: string[]): string[] {
+    if (explicit) return ["uvx", `svg-mcp@${explicit}`, ...tail]
+    const pin = SVG_MCP_TOOL_VERSION
+    if (!pin) return ["uvx", "svg-mcp", ...tail]
+    return ["sh", "-c", PIN_LAUNCHER, "svg-mcp-launcher", pin, ...tail]
 }
 
-/** The uvx spec to run: an explicit version as given; the plugin's pin when it can be
- *  fetched; otherwise the latest release plus a warning for the caller to log. */
-function uvxSpec(): { spec: string; warning?: string } {
-    const explicit = env("SVG_MCP_VERSION")
-    if (explicit) return { spec: `svg-mcp@${explicit}` }
+/** Without blocking: probe the pin and call `warn` if uvx ran and couldn't fetch it. A probe
+ *  that is killed or can't start says nothing (the launcher still decides correctly). */
+function pinnedProbeWarning(env: NodeJS.ProcessEnv, warn: (msg: string) => void): void {
     const pin = SVG_MCP_TOOL_VERSION
-    if (!pin) return { spec: "svg-mcp" }
-    if (pinnedFetchable(pin)) return { spec: `svg-mcp@${pin}` }
-    return { spec: "svg-mcp", warning: `svg-mcp: the pinned release svg-mcp@${pin} could not be fetched; using the latest release instead` }
+    if (!pin) return
+    const child = spawn("uvx", [`svg-mcp@${pin}`, "--version"], { stdio: "ignore", env })
+    child.on("error", () => {})
+    child.on("exit", (code, signal) => {
+        if (signal === null && code !== null && code !== 0) warn(pinnedFallbackWarning(pin))
+    })
+    child.unref()
 }
 
 /** Resolve the argv that serves svg-mcp over streamable-http, or a `missing` runner. */
-function resolveServeArgv(port: string): { argv: string[]; missing?: string; warning?: string } {
+function resolveServeArgv(port: string): { argv: string[]; missing?: string } {
     const dev = env("SVG_MCP_DEV")
-    if (dev) {
-        if (!onPath("uv")) return { argv: [], missing: "uv" }
+    // A checkout when uv can run it; otherwise fall through (as bin/svg-mcp and the skill verb do).
+    if (dev && onPath("uv")) {
         const project = dev !== "1" && existsSync(dev) ? dev : inRepoSource()
         if (project) {
             return {
@@ -199,8 +202,7 @@ function resolveServeArgv(port: string): { argv: string[]; missing?: string; war
         return { argv: ["svg-mcp", "--transport", "streamable-http", "--port", port] }
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
-    const { spec, warning } = uvxSpec()
-    return { argv: ["uvx", spec, "--transport", "streamable-http", "--port", port], warning }
+    return { argv: uvxArgv(env("SVG_MCP_VERSION"), ["--transport", "streamable-http", "--port", port]) }
 }
 
 // ── sharedserver lifecycle ─────────────────────────────────────────
@@ -314,7 +316,7 @@ export default function svgMcp(pi: ExtensionAPI): void {
         }
 
         const port = env("SVG_MCP_PORT") ?? String(DEFAULT_PORT)
-        const { argv, missing, warning } = resolveServeArgv(port)
+        const { argv, missing } = resolveServeArgv(port)
         if (missing) {
             log(
                 "error",
@@ -322,7 +324,6 @@ export default function svgMcp(pi: ExtensionAPI): void {
             )
             return
         }
-        if (warning) log("warn", warning)
 
         const grace = env("PI_SVG_MCP_GRACE") ?? DEFAULT_GRACE
         const useArgs = [
@@ -340,6 +341,12 @@ export default function svgMcp(pi: ExtensionAPI): void {
         useArgs.push("--", ...argv)
 
         installProcessCleanup()
+        // Only when this session is STARTING the server (sharedserver check: 0 active, 1 in
+        // grace) does the pinned-release warning matter; attaching sessions pay nothing.
+        if (argv[0] === "sh") {
+            const pre = spawnSync(binary, ["check", name], { stdio: "ignore", env: process.env, timeout: 5_000 })
+            if (pre.status !== 0 && pre.status !== 1) pinnedProbeWarning(process.env, (m) => log("warn", m))
+        }
         const result = spawnSync(binary, useArgs, { stdio: "pipe", env: process.env })
         if (result.error) {
             log("error", `${name}: failed to spawn sharedserver (${result.error.message})`)
@@ -379,7 +386,7 @@ function completeVerbs(prefix: string): AutocompleteItem[] | null {
 // under SVG_MCP_DEV, else an installed svg-mcp if new enough, else `uvx svg-mcp@<pinned>`.
 const SKILL_ACTIONS = ["install", "uninstall", "status"]
 
-function skillsArgv(action: string): { argv: string[]; missing?: string; warning?: string } {
+function skillsArgv(action: string): { argv: string[]; missing?: string } {
     const tail = ["skills", action, "--target", "agents"]
     const dev = env("SVG_MCP_DEV")
     if (dev && onPath("uv")) {
@@ -391,8 +398,8 @@ function skillsArgv(action: string): { argv: string[]; missing?: string; warning
         return { argv: ["svg-mcp", ...tail] }
     }
     if (!onPath("uvx")) return { argv: [], missing: "uvx" }
-    const { spec, warning } = uvxSpec()
-    return { argv: ["uvx", spec, ...tail], warning }
+    // The launcher's own fallback warning arrives on stderr, which the verb reports.
+    return { argv: uvxArgv(env("SVG_MCP_VERSION"), tail) }
 }
 
 function runSkills(ctx: ExtensionCommandContext, action: string): void {
@@ -401,8 +408,7 @@ function runSkills(ctx: ExtensionCommandContext, action: string): void {
         notify(`svg-mcp skill: unknown action "${action}". Try: ${SKILL_ACTIONS.join(", ")}`, "warn")
         return
     }
-    const { argv, missing, warning } = skillsArgv(action)
-    if (warning) notify(warning, "warn")
+    const { argv, missing } = skillsArgv(action)
     if (missing) {
         notify(`svg-mcp skill: \`${missing}\` not on PATH; install uv (https://docs.astral.sh/uv/)`, "error")
         return

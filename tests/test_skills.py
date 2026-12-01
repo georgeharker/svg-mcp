@@ -277,7 +277,14 @@ def test_version_line_is_what_the_launchers_parse(tmp_path: Path) -> None:
     assert done.stdout.split()[-1] == __version__  # awk '{print $NF}'
 
 
-LAUNCHER = Path(__file__).resolve().parents[1] / "plugins" / "claude" / "bin" / "svg-mcp-skills"
+PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "claude"
+LAUNCHER = PLUGIN / "bin" / "svg-mcp"
+PIN = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())["version"]
+
+# uvx that serves everything, logging what it was asked to run.
+UVX_OK = 'echo "uvx $*"'
+# uvx whose pinned spec's --version probe fails (a failed PyPI publish).
+UVX_NO_PIN = 'case "$1" in svg-mcp@*) [ "$2" = --version ] && exit 1 ;; esac\necho "uvx $*"'
 
 
 def _stub(bin_dir: Path, name: str, script: str) -> None:
@@ -286,35 +293,29 @@ def _stub(bin_dir: Path, name: str, script: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-@pytest.mark.parametrize(
-    ("svg_mcp_stub", "args", "expected"),
-    [
-        ("exit 1", [], "uvx svg-mcp@{v} skills install --target claude"),
-        (
-            "exit 1",
-            ["status", "--target", "agents"],
-            "uvx svg-mcp@{v} skills status --target agents",
-        ),
-        ("echo 'svg-mcp 0.0.1'", ["status"], "uvx svg-mcp@{v} skills status --target claude"),
-        (
-            'echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"',
-            ["uninstall"],
-            "path skills uninstall --target claude",
-        ),
-    ],
-    ids=["broken-path-binary", "user-target", "too-old", "new-enough"],
-)
-def test_claude_launcher_resolution(
-    tmp_path: Path, svg_mcp_stub: str, args: list[str], expected: str
-) -> None:
-    plugin = json.loads((LAUNCHER.parents[1] / ".claude-plugin" / "plugin.json").read_text())
+def _launch(
+    tmp_path: Path,
+    args: list[str],
+    *,
+    svg_mcp: str | None = None,
+    uvx: str | None = UVX_OK,
+    extra_env: dict[str, str] | None = None,
+    path_prefix: list[Path] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run bin/svg-mcp with stand-in svg-mcp / uvx binaries and a clean PATH."""
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    _stub(bin_dir, "svg-mcp", svg_mcp_stub)
-    _stub(bin_dir, "uvx", 'echo "uvx $*"')
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-    done = subprocess.run(
+    bin_dir.mkdir(exist_ok=True)
+    if svg_mcp is not None:
+        _stub(bin_dir, "svg-mcp", svg_mcp)
+    if uvx is not None:
+        _stub(bin_dir, "uvx", uvx)
+    dirs = [*(path_prefix or []), bin_dir]
+    env = {
+        "PATH": ":".join([*map(str, dirs), "/usr/bin", "/bin"]),
+        "HOME": str(tmp_path),
+        **(extra_env or {}),
+    }
+    return subprocess.run(
         ["bash", str(LAUNCHER), *args],
         capture_output=True,
         text=True,
@@ -322,15 +323,152 @@ def test_claude_launcher_resolution(
         timeout=30,
         check=False,
     )
+
+
+needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("svg_mcp", "uvx", "expected"),
+    [
+        (None, UVX_OK, "uvx svg-mcp@{v} skills status"),
+        ("exit 1", UVX_OK, "uvx svg-mcp@{v} skills status"),
+        ("echo 'svg-mcp 0.0.1'", UVX_OK, "uvx svg-mcp@{v} skills status"),
+        ("echo 'not a version'", UVX_OK, "uvx svg-mcp@{v} skills status"),
+        ('echo "svg-mcp {v}"; [ "$1" = skills ] && echo "path $*"', UVX_OK, "path skills status"),
+        ('echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"', None, "path skills status"),
+        (None, UVX_NO_PIN, "uvx svg-mcp skills status"),
+    ],
+    ids=[
+        "nothing-installed",
+        "broken-path-binary",
+        "too-old",
+        "non-version-output",
+        "equal-to-pin",
+        "newer-needs-no-uvx",
+        "pin-unfetchable",
+    ],
+)
+def test_launcher_route(
+    tmp_path: Path, svg_mcp: str | None, uvx: str | None, expected: str
+) -> None:
+    done = _launch(
+        tmp_path, ["skills", "status"], svg_mcp=svg_mcp and svg_mcp.replace("{v}", PIN), uvx=uvx
+    )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip().splitlines()[-1] == expected.format(v=plugin["version"])
+    assert done.stdout.strip().splitlines()[-1] == expected.format(v=PIN)
 
 
-def test_claude_command_passes_arguments_through() -> None:
-    # Claude Code substitutes $ARGUMENTS only; ${ARGUMENTS:-…} reaches bash verbatim.
-    command = (LAUNCHER.parents[1] / "commands" / "skill.md").read_text()
-    assert '"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp-skills" $ARGUMENTS`' in command
-    assert "${ARGUMENTS" not in command
+@needs_bash
+def test_launcher_says_when_it_falls_back_to_the_latest(tmp_path: Path) -> None:
+    done = _launch(tmp_path, ["--version"], uvx=UVX_NO_PIN)
+    assert f"svg-mcp@{PIN} could not be fetched; trying the latest release" in done.stderr
+
+
+@needs_bash
+def test_an_explicit_version_is_used_as_given(tmp_path: Path) -> None:
+    """SVG_MCP_VERSION means exactly that release: no installed binary, no fallback."""
+    done = _launch(
+        tmp_path,
+        ["skills", "status"],
+        svg_mcp='echo "svg-mcp 99.0.0"',
+        uvx=UVX_NO_PIN,
+        extra_env={"SVG_MCP_VERSION": "0.11.2"},
+    )
+    assert done.stdout.strip() == "uvx svg-mcp@0.11.2 skills status"
+
+
+@needs_bash
+def test_a_checkout_wins(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _stub(bin_dir, "uv", 'echo "uv $*"')
+    done = _launch(tmp_path, ["--version"], extra_env={"SVG_MCP_DEV": str(checkout)})
+    assert done.stdout.strip() == f"uv run --project {checkout} svg-mcp --version"
+
+
+@needs_bash
+def test_the_launcher_skips_itself_on_path(tmp_path: Path) -> None:
+    """The launcher is named svg-mcp too. With its own directory first on PATH it must look
+    past itself to the real svg-mcp, not loop or give up on an installed one."""
+    done = _launch(
+        tmp_path,
+        ["skills", "status"],
+        svg_mcp='echo "svg-mcp 99.0.0"; [ "$1" = skills ] && echo "path $*"',
+        path_prefix=[LAUNCHER.parent],
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == "path skills status"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("svg_mcp", "uvx", "env", "route"),
+    [
+        (None, UVX_OK, {}, "pinned"),
+        (None, UVX_NO_PIN, {}, "latest"),
+        ('echo "svg-mcp 99.0.0"', None, {}, "path"),
+        (None, None, {}, "none"),
+        (None, UVX_OK, {"SVG_MCP_VERSION": "0.11.2"}, "version"),
+    ],
+    ids=["pinned", "latest", "path", "none", "version"],
+)
+def test_probe_mode_names_the_route(
+    tmp_path: Path, svg_mcp: str | None, uvx: str | None, env: dict[str, str], route: str
+) -> None:
+    """The hook asks SVG_MCP_LAUNCHER_PROBE=1 which route the launcher would take, so it can
+    warn about a fallback (or a missing uvx) without duplicating the rules."""
+    done = _launch(
+        tmp_path,
+        ["--transport", "streamable-http"],
+        svg_mcp=svg_mcp,
+        uvx=uvx,
+        extra_env={"SVG_MCP_LAUNCHER_PROBE": "1", **env},
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == route
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("", "install --target claude"),
+        ("status", "status --target claude"),
+        ("--target agents", "install --target agents"),
+        ("status --target agents", "status --target agents"),
+        ("uninstall --target all", "uninstall --target all"),
+    ],
+)
+def test_claude_skill_command(tmp_path: Path, typed: str, expected: str) -> None:
+    """/svg-mcp:skill puts its default target FIRST, so a typed --target (later) wins, and
+    the CLI's empty action means install. Runs the command file's own line."""
+    command = (PLUGIN / "commands" / "skill.md").read_text()
+    line = '!`"${CLAUDE_PLUGIN_ROOT}/bin/svg-mcp" skills --target claude $ARGUMENTS`'
+    assert line in command
+    assert "${ARGUMENTS" not in command  # Claude Code substitutes $ARGUMENTS only
+    argv = ["skills", "--target", "claude", *typed.split()]
+    real = Path(sys.executable).parent / "svg-mcp"  # this venv's own CLI
+    stub = f'[ "$1" = --version ] && echo "svg-mcp {PIN}" && exit 0; exec "{real}" "$@"'
+    done = _launch(
+        tmp_path,
+        argv,
+        svg_mcp=stub,
+        extra_env={"CLAUDE_CONFIG_DIR": str(tmp_path / "claude")},
+    )
+    assert done.returncode == 0, done.stderr
+    action, _, target = expected.partition(" --target ")
+    targets = ["claude", "agents"] if target == "all" else [target]
+    for line_out, want in zip(done.stdout.strip().splitlines(), targets, strict=True):
+        assert line_out.startswith(f"{want}:"), done.stdout
+    if action == "install":
+        assert "installed" in done.stdout
+    if action == "status":
+        assert "not installed" in done.stdout
 
 
 def test_a_failed_swap_never_destroys_the_previous_copy(
@@ -424,40 +562,3 @@ def test_the_directive_keeps_its_cues_always_on() -> None:
     ):
         assert phrase in text, phrase
     assert text.count("**Catch yourself:**") == 3  # one per cue
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-def test_claude_launcher_falls_back_to_latest_when_the_pin_cant_be_fetched(
-    tmp_path: Path,
-) -> None:
-    """The pinned release can't be fetched (a failed PyPI publish, say): use the latest
-    release with a warning rather than nothing. The rule every plugin follows."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    # uvx refuses the pinned spec's --version probe, serves everything else.
-    _stub(
-        bin_dir,
-        "uvx",
-        'case "$1" in svg-mcp@*) [ "$2" = --version ] && exit 1 ;; esac\necho "uvx $*"',
-    )
-    done = subprocess.run(
-        ["bash", str(LAUNCHER), "status"],
-        capture_output=True,
-        text=True,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
-        timeout=30,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "uvx svg-mcp skills status --target claude"
-    assert "could not be fetched; using the latest release" in done.stderr
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-def test_claude_hook_probes_the_pin_outside_the_argv_subshell() -> None:
-    """The hook's _serve_argv runs in a subshell, so the fetch probe and its warning must
-    happen in the main shell, where warn() reaches the payload's systemMessage."""
-    hook = (LAUNCHER.parents[1] / "hooks" / "session-start.sh").read_text()
-    main = hook[hook.index("# _serve_argv runs in a subshell") :]
-    assert "_pinned_fetchable" in main and "warn " in main
-    assert '_serve_argv "$_release"' in main

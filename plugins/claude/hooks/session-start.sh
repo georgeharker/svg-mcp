@@ -25,10 +25,11 @@
 # documents exactly as separate stdio processes did. (Behind a combiner the same
 # isolation needs `isolate: true`, which opens a distinct upstream session per chat.)
 #
-# WHICH svg-mcp RUNS:
-#   default              uvx svg-mcp@<plugin version>   (published release, pinned)
-#   SVG_MCP_DEV=<path>   uv run --project <path>        (a dev checkout)
-#   SVG_MCP_DEV=1        uv run --project <plugin dir>  (the bundled copy)
+# WHICH svg-mcp RUNS: bin/svg-mcp decides (see its header). In short:
+#   SVG_MCP_DEV=<path>   uv run --project <path>        (a dev checkout; =1 this repo)
+#   SVG_MCP_VERSION=<v>  uvx svg-mcp@<v>                (exactly that release)
+#   otherwise            an svg-mcp on PATH at least the plugin's version, else
+#                        uvx svg-mcp@<plugin version>, else the latest with a warning
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -145,73 +146,19 @@ except Exception:
   claude mcp get "$NAME" >/dev/null 2>&1
 }
 
-# The argv that serves svg-mcp: a pinned published release by default, or a local
-# checkout when SVG_MCP_DEV is set. Pinning to the PLUGIN's own version keeps the
-# marketplace version and the served code in lockstep — note this means every plugin
-# version must have a matching PyPI release, or uvx cannot resolve it.
-_version_ge() { # _version_ge A B -> success when dotted-numeric prefix of A >= B
-  local a b i x y
-  local IFS=.
-  read -r -a a <<<"${1%%[!0-9.]*}"
-  read -r -a b <<<"${2%%[!0-9.]*}"
-  for i in 0 1 2; do
-    x="${a[i]:-0}"; y="${b[i]:-0}"
-    ((10#${x:-0} > 10#${y:-0})) && return 0
-    ((10#${x:-0} < 10#${y:-0})) && return 1
-  done
-  return 0
-}
-
-_installed_new_enough() { # $1 = version -> an svg-mcp on PATH at least that new
-  command -v svg-mcp >/dev/null 2>&1 || return 1
-  local path_ver
-  path_ver="$(svg-mcp --version 2>/dev/null | awk '{print $NF}' || true)"
-  [ -n "$path_ver" ] && _version_ge "$path_ver" "$1"
-}
-
-_plugin_version() {
-  python3 -c '
-import json, sys
-try:
-    with open(sys.argv[1]) as fh:
-        print(json.load(fh)["version"])
-except Exception:
-    print("")
-' "$dir/.claude-plugin/plugin.json" 2>/dev/null || true
-}
-
-# Whether `uvx svg-mcp@<pin>` can be fetched. When the pinned release can't be (a failed
-# PyPI publish, say), the hook falls back to the latest release with a warning rather than
-# starting no server: the same rule as every svg-mcp, cribsheet and mcp-combiner plugin.
-# The probe also warms uv's cache for the real launch.
-_pinned_fetchable() { # $1 = version
-  uvx "svg-mcp@$1" --version >/dev/null 2>&1
-}
-
-_serve_argv() { # $1 = "latest" to use the unpinned release (the pinned one can't be fetched)
-  local project ver
-  if [ -n "${SVG_MCP_DEV:-}" ]; then
-    if [ -d "$SVG_MCP_DEV" ]; then project="$SVG_MCP_DEV"; else project="$dir"; fi
-    printf '%s\0' uv run --project "$project" svg-mcp \
-      --transport streamable-http --port "$PORT"
-    return
-  fi
-  ver="$(_plugin_version)"
-
-  # An svg-mcp already on PATH wins when it is at least the version this plugin ships
-  # against — it is the user's own `uv tool install`, and costs no fetch. Previously
-  # this went straight to uvx, silently ignoring it. Too old and we fall through to the
-  # pinned release rather than limp, so staleness self-heals.
-  if [ -n "$ver" ] && _installed_new_enough "$ver"; then
-    printf '%s\0' svg-mcp --transport streamable-http --port "$PORT"
-    return
-  fi
-
-  if [ -n "$ver" ] && [ "${1:-}" != latest ]; then
-    printf '%s\0' uvx "svg-mcp@${ver}" --transport streamable-http --port "$PORT"
-  else
-    printf '%s\0' uvx svg-mcp --transport streamable-http --port "$PORT"
-  fi
+# Run "$@" for at most $1 seconds, printing its stdout only if it finished in time.
+# Same as cribsheet's hook: a cold fetch must not stall session start.
+_bounded() {
+  local secs="$1" out pid killer
+  shift
+  out="$(mktemp "${TMPDIR:-/tmp}/svg-mcp-hook.XXXXXX")" || return 0
+  "$@" >"$out" 2>/dev/null &
+  pid=$!
+  ( sleep "$secs"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  killer=$!
+  if wait "$pid" 2>/dev/null; then cat "$out"; fi
+  kill "$killer" 2>/dev/null || true
+  rm -f "$out"
 }
 
 # All `claude`/sharedserver output is silenced: this hook's stdout IS the
@@ -301,20 +248,31 @@ if [[ ! -x "$ss" ]]; then
   warn 'svg-mcp: the bundled bin/sharedserver wrapper is missing or not executable — the svg-mcp backend will not start.'
   exit 0
 fi
-if [ -z "${SVG_MCP_DEV:-}" ] && ! command -v uvx >/dev/null 2>&1; then
-  warn 'svg-mcp: `uvx` not on PATH — the svg-mcp backend will not start. Install uv: https://docs.astral.sh/uv/getting-started/installation/'
+# bin/svg-mcp holds the whole rule for which svg-mcp runs (checkout -> explicit version ->
+# an installed svg-mcp at least this plugin's version -> the pinned release -> the latest),
+# shared with /svg-mcp:skill. sharedserver runs it only when it actually starts the server,
+# so attaching sessions decide nothing.
+launcher="$dir/bin/svg-mcp"
+if [[ ! -x "$launcher" ]]; then
+  warn 'svg-mcp: the bundled bin/svg-mcp launcher is missing or not executable — the svg-mcp backend will not start.'
   exit 0
 fi
-
-# _serve_argv runs in a subshell, so the fetch probe (and its warning) happens out here.
-_release=pinned
-_pin="$(_plugin_version)"
-if [ -z "${SVG_MCP_DEV:-}" ] && [ -n "$_pin" ] && ! _installed_new_enough "$_pin" \
-   && ! _pinned_fetchable "$_pin"; then
-  _release=latest
-  warn "svg-mcp: the pinned release svg-mcp@${_pin} could not be fetched; using the latest release instead."
+# Say so when the launcher would fall back to the latest release because the pinned one
+# can't be fetched (it runs in the background, where its choice is otherwise invisible).
+# Only when this session starts the server: attaching to a running one (sharedserver
+# check: 0 active, 1 grace) needs no probe. Bounded: a cold fetch must not stall startup.
+# The probe also says when nothing can run (no usable svg-mcp and no uvx), which an
+# installed svg-mcp makes fine without uv, so uvx is not required up front.
+_ss_rc=0; "$ss" check "$NAME" >/dev/null 2>&1 || _ss_rc=$?
+if [[ "$_ss_rc" -gt 1 ]]; then
+  case "$(SVG_MCP_LAUNCHER_PROBE=1 _bounded 30 "$launcher")" in
+    latest)
+      warn "svg-mcp: this plugin's pinned svg-mcp release could not be fetched; trying the latest release." ;;
+    none)
+      warn 'svg-mcp: no svg-mcp of at least this plugin'"'"'s version on PATH, and no uvx to fetch one — the svg-mcp backend will not start. Install uv: https://docs.astral.sh/uv/getting-started/installation/'
+      exit 0 ;;
+  esac
 fi
-argv=()
-while IFS= read -r -d '' a; do argv+=("$a"); done < <(_serve_argv "$_release")
-"$ss" use "$NAME" --pid "$PPID" --grace-period 1h -- "${argv[@]}" >/dev/null 2>&1 || true
+"$ss" use "$NAME" --pid "$PPID" --grace-period 1h -- \
+  "$launcher" --transport streamable-http --port "$PORT" >/dev/null 2>&1 || true
 exit 0
