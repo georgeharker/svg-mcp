@@ -5,18 +5,50 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.12.0-dev.7] - 2026-11-30
+## [0.12.0] - 2026-11-30
 
-### Documentation
-- How to install the svg-authoring skill when svg-mcp runs without mcp-combiner: a new
-  README section (the CLI, `/svg-mcp:skill` in Claude Code, `/svg-mcp skill` in Pi, the
-  shell command for OpenCode, where each target installs, and that a new skill loads from
-  the next session), pointers from each install section, and a skill section in the Pi and
-  OpenCode READMEs. Behind mcp-combiner the combiner handles it, and the installer leaves
-  the combiner's copy alone.
-- The Pi and OpenCode READMEs describe which svg-mcp runs as it now does: an installed
-  svg-mcp at least the plugin's version, else the pinned release, else the latest with a
-  warning.
+Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in detail.
+
+### Added
+- The authoring guide is now the **`svg-authoring`** skill, shipped in the package and served
+  under the MCP skills extension (SEP-2640): `skill://svg-authoring/SKILL.md` plus one reference
+  file per topic, and `skills/list` / `skills/get` on 2026-era sessions. Behind mcp-combiner the
+  URIs are `skill://svg-mcp/svg-authoring/...`.
+- `svg-mcp skills [install|uninstall|status] [--target claude|agents|all]` installs the skill
+  into a client's skills folder (`$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`;
+  `~/.agents/skills` for Pi and OpenCode), with no action meaning install. Each copy carries a
+  `.installed-by` marker; the installer leaves a copy mcp-combiner manages alone, skips one it
+  didn't install, and never deletes an existing copy when an update fails. The same installer as
+  cribsheet's.
+- `/svg-mcp:skill` in Claude Code and `/svg-mcp skill` in Pi run it from the client.
+- `svg-mcp --version`.
+- README: how to install the skill when svg-mcp runs without mcp-combiner, per client, and the
+  Pi and OpenCode READMEs gain a skill section.
+
+### Changed
+- The server's MCP instructions shrink from about 22,000 characters to a short preamble (the
+  session and document contract, render-and-look, the preview) that points at the skill.
+- `CLAUDE.md.example` is renamed **`DIRECTIVE.md`**: the always-on directive every plugin
+  injects. It is lighter (about 2.2 KB, down from 5 KB): the three cues with one catch-yourself
+  line each, the session and document contract, and a pointer to the skill.
+- Pi: the directive is added as a named system-prompt section (`svg-mcp`) instead of a whole
+  new prompt, so skills and sections other extensions add (such as mcp-combiner's live skills)
+  still reach the model.
+- One rule for which svg-mcp every plugin runs (Claude Code, Pi, OpenCode): an explicit
+  override or dev checkout; else an `svg-mcp` on PATH at least the plugin's version; else
+  `uvx svg-mcp@<plugin version>`; and if that pinned release can't be fetched, the latest
+  release with a warning instead of no server. An explicit `SVG_MCP_VERSION` is used as given.
+  The Pi and OpenCode plugins previously never used an installed svg-mcp.
+- Requires fastmcp 4.2.6 or later (was 4.1.5), for the MCP skills extension.
+- Releases test the tagged commit before publishing anything, and refuse a tag that doesn't
+  match `pyproject.toml`; dev tags publish as prereleases.
+
+### Fixed
+- The Claude SessionStart hook always exits 0 and always emits the directive. An `svg-mcp` on
+  PATH that failed `--version` (every 0.11.x, which had no `--version`) aborted the hook, which
+  then lost the directive; any abort is now reported in the session message instead.
+- OpenCode's MCP health check keeps re-checking for up to 30 seconds, so a first run that
+  fetches svg-mcp through `uvx` isn't reported as failed while it is still starting.
 
 ## [0.12.0-dev.6] - 2026-11-30
 
@@ -111,7 +143,8 @@ released together under one version. The format follows
 ### Changed
 - The server's MCP instructions shrink from about 22,000 characters to a short preamble (the
   session and document contract, render-and-look, the preview) that points at the skill.
-  The always-on directive (`CLAUDE.md.example`) gains a pointer to the skill.
+  The always-on directive (`CLAUDE.md.example`, renamed `DIRECTIVE.md` in dev.4) gains a
+  pointer to the skill.
 - Requires fastmcp 4.2.6 or later (was 4.1.5), for the MCP skills extension.
 
 ## [0.11.2] - 2026-11-24
@@ -295,7 +328,7 @@ released together under one version. The format follows
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
-[0.12.0-dev.7]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.6...v0.12.0-dev.7
+[0.12.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0
 [0.12.0-dev.6]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.5...v0.12.0-dev.6
 [0.12.0-dev.5]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.4...v0.12.0-dev.5
 [0.12.0-dev.4]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.3...v0.12.0-dev.4

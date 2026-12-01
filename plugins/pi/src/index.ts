@@ -161,7 +161,11 @@ function pinnedFetchable(pin: string): boolean {
         env: process.env,
         timeout: PINNED_PROBE_TIMEOUT_MS,
     })
-    const ok = !r.error && r.status === 0
+    // A timeout means the fetch is slow (a cold cache), not that the pin is missing: keep the
+    // pin and stay quiet; the real launch finishes the fetch. Only a uvx that ran and failed
+    // to resolve it falls back to the latest release.
+    const timedOut = r.error !== undefined && "code" in r.error && r.error.code === "ETIMEDOUT"
+    const ok = timedOut || (!r.error && r.status === 0)
     pinnedFetchableCache.set(pin, ok)
     return ok
 }

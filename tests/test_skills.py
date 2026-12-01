@@ -134,6 +134,8 @@ def test_a_combiner_owned_copy_is_left_alone(homes: Path) -> None:
     assert skill_install.install("claude").action == "combiner-managed"
     assert skill_install.uninstall("claude").action == "combiner-managed"
     assert (directory / "SKILL.md").read_text() == "combiner copy"
+    assert "managed by mcp-combiner" in skill_install.status("claude")
+    assert "leaves it alone" in skill_install.status("claude")
 
 
 @pytest.mark.parametrize(

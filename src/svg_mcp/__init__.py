@@ -12,7 +12,6 @@ The package is layered (see DESIGN.md):
 - ``session``   multi-document store
 - ``server``    FastMCP app wiring tools to ops/query/render
 
-Only ``render`` and the package skeleton exist today; the model layer lands next.
 """
 
 __version__ = "0.12.0-dev.6"

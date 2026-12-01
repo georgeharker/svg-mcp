@@ -248,6 +248,11 @@ def status(target: Target) -> str:
     if kind == "foreign":
         return f"{target}: {directory} exists, not installed by svg-mcp"
     fresh = "up to date" if marker.get("digest") == skill_digest(skill) else "out of date"
+    if kind == "combiner":
+        return (
+            f"{target}: managed by mcp-combiner, version {marker.get('version')}, {fresh}; "
+            f"svg-mcp leaves it alone ({directory})"
+        )
     return (
         f"{target}: {marker.get('owner')} copy, version {marker.get('version')}, "
         f"{fresh} ({directory})"
