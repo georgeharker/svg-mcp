@@ -5,7 +5,7 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.12.1] - 2026-11-30
+## [0.12.1] - 2026-12-01
 
 ### Changed
 - One launcher decides which svg-mcp the Claude Code plugin runs: `bin/svg-mcp` (replacing
