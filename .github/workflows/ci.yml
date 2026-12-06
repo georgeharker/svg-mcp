@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install (with dev extras)
-        run: uv sync --extra dev
+        run: uv sync --extra dev --extra math
 
       - name: Lint (ruff)
         run: uv run ruff check .

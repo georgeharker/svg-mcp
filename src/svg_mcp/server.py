@@ -16,7 +16,7 @@ import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Literal, Protocol, overload
+from typing import Literal, Protocol, cast, overload
 from weakref import WeakKeyDictionary
 
 from fastmcp import Context, FastMCP
@@ -60,15 +60,26 @@ from pydantic import AnyUrl, BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import fs as _fs
 from . import ops
 from . import preview as _preview
 from . import webgate as _webgate
 from . import widget as _widget
+from .config import get_settings as _get_settings
 from .model.document import Document
 from .model.errors import DocumentNotFound, InvalidArgument, NoSession
 from .model.handles import NodeRef
+from .ops.audit import audit_document as _audit_document
+from .ops.labels import add_labels as _add_labels
+from .ops.math import add_math as _add_math
 from .ops.resources import FilterInfo as _FilterInfo
 from .ops.resources import FxParams as _FxParams
+from .ops.solids import add_box3d as _add_box3d
+from .ops.solids import add_cone3d as _add_cone3d
+from .ops.solids import add_cylinder3d as _add_cylinder3d
+from .ops.solids import add_sphere3d as _add_sphere3d
+from .profile import active_profile as _active_profile
+from .profile import instructions_for as _instructions_for
 from .query import convert_units as _convert_units
 from .query import describe_document as _describe_document
 from .query import describe_node as _describe_node
@@ -100,12 +111,14 @@ from .render import (
 from .render.base import RenderRequest
 from .render.feedback import MCPImage
 from .schemas import FilterPrimitive, GradientStop, ShapeStyle
+from .schemas.labels import LabelSpec as _LabelSpec
 from .serialize import export_svg as _export_svg
 from .session import DocumentStore
 from .typeset import is_bold as _is_bold
 from .typeset import list_font_families as _list_font_families
 from .typeset import measure_text as _measure_text
 from .typeset import parse_font_size as _parse_font_size
+from .validate import validate_svg_result as _validate_svg_result
 
 
 def _to_fe(primitive: FilterPrimitive) -> ops.FePrimitive:
@@ -136,7 +149,10 @@ mcp-combiner, `skill://svg-mcp/svg-authoring/SKILL.md`) before a non-trivial dra
 indexes references for diagrams, charts, themes, styling, text, effects, editing and export.
 """
 
-mcp: FastMCP = FastMCP(name="svg-mcp", instructions=_INSTRUCTIONS)
+_PROFILE = _get_settings().profile
+_ALLOWED = _active_profile(_PROFILE)
+
+mcp: FastMCP = FastMCP(name="svg-mcp", instructions=_instructions_for(_PROFILE, _INSTRUCTIONS))
 
 #: The packaged guidance skill (SEP-2640 / Agent Skills): served as skill://svg-authoring/...
 #: resources, plus skills/list and skills/get on 2026-era sessions. The installers in
@@ -448,12 +464,31 @@ def tool(
         # `app` is the only non-default registration kwarg svg-mcp uses; passing it through
         # explicitly keeps mcp.tool's overload resolvable for both checkers. mcp.tool's
         # decorator overloads return their argument's own type, so no cast is needed.
+        if _ALLOWED is not None and getattr(function, "__name__", "") not in _ALLOWED:
+            return cast("Callable[..., Awaitable[object]]", function)
         return mcp.tool(_session_bound(function), app=app)
 
     return register if fn is None else register(fn)
 
 
-@mcp.tool
+def profile_tool[P: Callable[..., object]](fn: P | None = None, /) -> P | Callable[[P], P]:
+    """Registration alias for a plain ``@mcp.tool`` that honours ``SVG_MCP_PROFILE``.
+
+    Session-less tools (``measure_text``, ``render_svg``, ``create_session``, …) are registered
+    with plain ``@mcp.tool`` upstream; this wrapper keeps the same behaviour when no profile is
+    set and skips registration when the tool is not in the active profile.
+    """
+
+    def register(function: P) -> P:
+        if _ALLOWED is not None and getattr(function, "__name__", "") not in _ALLOWED:
+            return function
+        mcp.tool(function)
+        return function
+
+    return register if fn is None else register(fn)
+
+
+@profile_tool
 async def create_session() -> dict[str, str]:
     """Mint a session id: call this FIRST, then pass the id on every svg-mcp call.
 
@@ -489,7 +524,7 @@ async def create_session() -> dict[str, str]:
     return {"session_id": session_id}
 
 
-@mcp.tool
+@profile_tool
 async def end_session(session_id: SessionId) -> str:
     """End a session: its id stops resolving and all documents in it are discarded.
 
@@ -845,7 +880,14 @@ def import_svg(
         document was stamped with that could not be re-materialized (their painted rules
         survive, but new nodes won't hook them until the theme is loaded again).
     """
-    document = ops.load_svg_document(svg=svg, path=path)
+    document = ops.load_svg_document(
+        svg=svg,
+        path=(
+            str(_fs.resolve_read(path, tuple(_get_settings().read_dirs)))
+            if path is not None
+            else None
+        ),
+    )
     store = _store()
     notes = list(document.import_notes)
     if document_id is not None:
@@ -907,13 +949,22 @@ def delete_document(*, document_id: str) -> str:
 
 
 @tool
-def export_svg(*, document_id: str) -> str:
-    """Serialize a document to SVG source text.
+def export_svg(*, document_id: str, path: str | None = None) -> str:
+    """Serialize a document to SVG source text, optionally writing it to an allowed path.
+
+    Args:
+        path: Optional output file inside a configured write directory. Written atomically
+            before the call returns; the SVG source is still returned.
 
     Returns:
         The complete SVG document as a string.
     """
-    return _export_svg(_doc(document_id))
+    svg = _export_svg(_doc(document_id))
+    if path is not None:
+        target = _fs.resolve_write(path, tuple(_get_settings().write_dirs))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(svg, encoding="utf-8")
+    return svg
 
 
 @tool
@@ -3168,6 +3219,8 @@ def add_image(
         The new image node's {id, tag, name}, plus `auto_styles` (the classes attached).
     """
     doc = _doc(document_id)
+    if path is not None:
+        path = str(_fs.resolve_read(path, tuple(_get_settings().read_dirs)))
     ref = ops.add_image(
         doc,
         x=x,
@@ -5215,7 +5268,7 @@ def list_resources(*, document_id: str) -> dict[str, list[dict[str, str | None]]
     return _list_resources(_doc(document_id))
 
 
-@mcp.tool  # touches no session state: no session_id
+@profile_tool  # touches no session state: no session_id
 def list_fonts() -> list[str]:
     """List the font families installed on this system, usable as a text style's font-family.
 
@@ -6437,12 +6490,14 @@ def render_document(
     feedback = build_feedback(result)
     summary = feedback.summary
     if path is not None:
-        target = write_render_file(Path(path), result.png)
+        target = write_render_file(
+            _fs.resolve_write(path, tuple(_get_settings().write_dirs)), result.png
+        )
         summary = f"{summary}; written to {target}"
     return [summary, feedback.image]
 
 
-@mcp.tool  # touches no session state: no session_id
+@profile_tool  # touches no session state: no session_id
 def render_svg(
     svg: str,
     scale: float = 1.0,
@@ -6474,7 +6529,7 @@ def render_svg(
     return [feedback.summary, feedback.image]
 
 
-@mcp.tool  # touches no session state: no session_id
+@profile_tool  # touches no session state: no session_id
 def render_backends() -> dict[str, bool]:
     """Report which render backends are installed and usable in this environment.
 
@@ -6514,12 +6569,16 @@ def export_render(
     """
     svg = _export_svg(_doc(document_id))
     data = export_bytes(svg, format, scale=scale, background=background)
-    out = Path(path) if path else Path(f"render.{format.lower()}")
+    out = (
+        _fs.resolve_write(path, tuple(_get_settings().write_dirs))
+        if path
+        else Path(f"render.{format.lower()}")
+    )
     resolved = write_render_file(out, data)
     return {"path": str(resolved), "format": format.lower(), "bytes": len(data)}
 
 
-@mcp.tool  # touches no session state: no session_id
+@profile_tool  # touches no session state: no session_id
 def export_formats() -> dict[str, list[str] | bool]:
     """List the file formats ``export_render`` can write, and whether vector export is available.
 
@@ -6530,7 +6589,7 @@ def export_formats() -> dict[str, list[str] | bool]:
     return {"formats": list(SUPPORTED_FORMATS), "vector_available": rsvg_available()}
 
 
-@mcp.tool  # touches no session state: no session_id
+@profile_tool  # touches no session state: no session_id
 def measure_text(content: str, style: ShapeStyle | None = None) -> dict[str, float]:
     """Measure a single text run without rendering — its advance width and line height.
 
@@ -6735,6 +6794,233 @@ async def health(_request: Request) -> JSONResponse:
     """Liveness for container healthchecks and proxies. Unauthenticated: the inbound bearer
     middleware exempts ``/health``, and this reveals nothing but that the server is up."""
     return JSONResponse({"status": "ok"})
+
+
+# --- ronzz additions: math, labels, audit, validate, 3D solids -------------
+
+
+@tool
+@emits_change
+def add_math(
+    *,
+    document_id: str,
+    tex: str,
+    x: float,
+    y: float,
+    size: float = 16.0,
+    color: str = "#1a1a1a",
+    name: str | None = None,
+) -> dict[str, str | None | list[str]]:
+    """Typeset a formula and add it at the baseline ``(x, y)`` as a path-only node.
+
+    The formula becomes one ``<path>`` of glyph outlines (no ``<text>``, no ``<use>``/``<defs>``,
+    no font dependency). Use it for every mathematical label inside a figure; never place
+    Unicode superscripts or bare operators as text.
+
+    Args:
+        tex: The formula, with or without ``$...$``/``\\[...\\]`` delimiters.
+        x: Baseline x in user units.
+        y: Baseline y in user units.
+        size: Font size in user units.
+        color: Fill colour (hex).
+        name: Friendly label.
+
+    Returns:
+        The new path node's {id, tag, name}, plus `auto_styles`.
+    """
+    doc = _doc(document_id)
+    ref = _add_math(doc, tex=tex, x=x, y=y, size=size, color=color, name=name)
+    return _placed(doc, ref)
+
+
+@tool
+@emits_change
+def add_labels(
+    *,
+    document_id: str,
+    labels: list[_LabelSpec],
+    style: dict[str, str] | None = None,
+    leader: bool = True,
+) -> dict[str, object]:
+    """Place labels with real font metrics, collision search, and optional leader lines.
+
+    Each label points at ``(x, y)``; the op measures it, finds the nearest free slot inside the
+    canvas and clear of existing geometry (moving to a row when needed), adds the text, and —
+    when it had to move — a leader line and a dot at the target. It never shrinks text and never
+    leaves two labels overlapping.
+
+    Args:
+        labels: One entry per label: text, x, y, anchor (start/middle/end), priority, style.
+        style: Shared style (font-family, font-size, fill, …) merged under each label's own.
+        leader: Draw a leader line + target dot when the label is displaced.
+
+    Returns:
+        ``{placements, warnings}`` — placements carry the node id and bbox.
+    """
+    return _add_labels(_doc(document_id), labels, style=style, leader=leader)
+
+
+@tool
+def audit_document(
+    *,
+    document_id: str,
+    mediawiki: bool = True,
+    font_tiers: list[float] | None = None,
+) -> dict[str, object]:
+    """Audit the document; every error is fatal before export/upload.
+
+    Checks canvas overflow, text collisions, text-over-artwork, hand-rolled math in ``<text>``,
+    font tiers (a warning when supplied), and the upload-safety rules from ``validate_svg``.
+
+    Returns:
+        ``{ok, errors, warnings, metrics}``.
+    """
+    return _audit_document(_doc(document_id), mediawiki=mediawiki, font_tiers=font_tiers)
+
+
+@profile_tool
+def validate_svg(*, svg: str | None = None, path: str | None = None) -> dict[str, object]:
+    """Report upload-unsafe constructs in a serialized SVG.
+
+    Args:
+        svg: Complete SVG source (inline).
+        path: A file inside a configured read directory (instead of ``svg``).
+
+    Returns:
+        ``{ok, errors, warnings}`` — errors are the constructs MediaWiki refuses.
+    """
+    if (svg is None) == (path is None):
+        raise InvalidArgument("provide exactly one of svg (source) or path (file)")
+    if path is not None:
+        svg = _fs.resolve_read(path, tuple(_get_settings().read_dirs)).read_text(encoding="utf-8")
+    assert svg is not None
+    return _validate_svg_result(svg)
+
+
+@tool
+@emits_change
+def add_box3d(
+    *,
+    document_id: str,
+    origin: tuple[float, float, float],
+    u: tuple[float, float, float],
+    v: tuple[float, float, float],
+    w: tuple[float, float, float],
+    k: float = 0.5,
+    m: float = 0.5,
+    origin_screen: tuple[float, float] = (0.0, 0.0),
+    style: dict[str, str] | None = None,
+    hidden_style: dict[str, str] | None = None,
+    name_prefix: str = "box3d",
+) -> dict[str, object]:
+    """Add a parallelepiped wireframe; the three edges at the far vertex are hidden (dashed)."""
+    return _add_box3d(
+        _doc(document_id),
+        origin=origin,
+        u=u,
+        v=v,
+        w=w,
+        k=k,
+        m=m,
+        origin_screen=origin_screen,
+        style=style,
+        hidden_style=hidden_style,
+        name_prefix=name_prefix,
+    )
+
+
+@tool
+@emits_change
+def add_sphere3d(
+    *,
+    document_id: str,
+    center: tuple[float, float, float],
+    radius: float,
+    k: float = 0.5,
+    m: float = 0.5,
+    origin_screen: tuple[float, float] = (0.0, 0.0),
+    equator: bool = True,
+    meridian: bool = True,
+    style: dict[str, str] | None = None,
+    hidden_style: dict[str, str] | None = None,
+    name_prefix: str = "sphere3d",
+) -> dict[str, object]:
+    """Add a wireframe sphere: silhouette plus optional equator/meridian great circles."""
+    return _add_sphere3d(
+        _doc(document_id),
+        center=center,
+        radius=radius,
+        k=k,
+        m=m,
+        origin_screen=origin_screen,
+        style=style,
+        hidden_style=hidden_style,
+        equator=equator,
+        meridian=meridian,
+        name_prefix=name_prefix,
+    )
+
+
+@tool
+@emits_change
+def add_cone3d(
+    *,
+    document_id: str,
+    base_center: tuple[float, float, float],
+    radius: float,
+    apex: tuple[float, float, float],
+    k: float = 0.5,
+    m: float = 0.5,
+    origin_screen: tuple[float, float] = (0.0, 0.0),
+    style: dict[str, str] | None = None,
+    hidden_style: dict[str, str] | None = None,
+    name_prefix: str = "cone3d",
+) -> dict[str, object]:
+    """Add a wireframe cone: base ellipse with hidden arc plus the two silhouette lines."""
+    return _add_cone3d(
+        _doc(document_id),
+        base_center=base_center,
+        radius=radius,
+        apex=apex,
+        k=k,
+        m=m,
+        origin_screen=origin_screen,
+        style=style,
+        hidden_style=hidden_style,
+        name_prefix=name_prefix,
+    )
+
+
+@tool
+@emits_change
+def add_cylinder3d(
+    *,
+    document_id: str,
+    base_center: tuple[float, float, float],
+    radius: float,
+    height: float,
+    axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
+    k: float = 0.5,
+    m: float = 0.5,
+    origin_screen: tuple[float, float] = (0.0, 0.0),
+    style: dict[str, str] | None = None,
+    hidden_style: dict[str, str] | None = None,
+    name_prefix: str = "cylinder3d",
+) -> dict[str, object]:
+    """Add a wireframe cylinder: two ellipses with hidden arcs plus two side lines."""
+    return _add_cylinder3d(
+        _doc(document_id),
+        base_center=base_center,
+        radius=radius,
+        height=height,
+        axis=axis,
+        k=k,
+        m=m,
+        origin_screen=origin_screen,
+        style=style,
+        hidden_style=hidden_style,
+        name_prefix=name_prefix,
+    )
 
 
 def main() -> None:

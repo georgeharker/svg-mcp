@@ -140,6 +140,37 @@ class Settings(BaseSettings):
     render_timeout_s: float = 30.0
     """Hard timeout for a single render subprocess."""
 
+    # --- filesystem confinement ---------------------------------------------
+    read_dirs: list[str] = Field(default_factory=list)
+    """Directories a tool may read a file from (``import_svg(path=...)``, ``add_image(path=...)``).
+    Empty disables file reads; inline content is still accepted."""
+
+    write_dirs: list[str] = Field(default_factory=list)
+    """Directories a tool may write a file to (``export_svg(path=...)``,
+    ``render_document(path=...)``). Empty disables file writes."""
+
+    @field_validator("read_dirs", "write_dirs", mode="before")
+    @classmethod
+    def _split_path_dirs(cls, value: object) -> object:
+        if isinstance(value, str):
+            from .fs import split_dirs  # noqa: PLC0415 — avoids a config/fs import cycle
+
+            return split_dirs(value)
+        return value
+
+    # --- tool profile --------------------------------------------------------
+    profile: str | None = None
+    """Register only this curated tool profile instead of the full catalogue (e.g.
+    ``illustrator``); unset keeps every tool."""
+
+    @field_validator("profile", mode="before")
+    @classmethod
+    def _empty_profile(cls, value: object) -> object:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
     # --- server --------------------------------------------------------------
     transport: Literal["stdio", "http", "streamable-http", "sse"] = "stdio"
     """MCP transport (``--transport`` wins)."""

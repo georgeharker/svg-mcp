@@ -530,7 +530,14 @@ def test_session_id_is_required_and_never_null_in_the_schema(server: _Server) ->
     async def scenario() -> None:
         async with await _legacy_client(server.url) as client:
             tools = {t.name: t for t in await client.list_tools()}
-        pure = {"list_fonts", "render_svg", "render_backends", "export_formats", "measure_text"}
+        pure = {
+            "list_fonts",
+            "render_svg",
+            "render_backends",
+            "export_formats",
+            "measure_text",
+            "validate_svg",
+        }
         lifecycle = {"create_session", "end_session"}
         for name, t in tools.items():
             schema = t.input_schema
