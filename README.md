@@ -744,6 +744,27 @@ build in a browser while the model keeps working, with no render bytes spent on 
   isolated preview even though they share one server and port — one chat's edits never appear in
   another's. The token is a hash of the session id: the URL lets someone watch, never edit.
 
+### Feedback mode
+
+Press **Feedback** (or `F`) to mark the drawing and send comments back to the model:
+
+- **Mark:** hover outlines the object under the pointer; click picks it (Alt-click cycles through
+  what's stacked there), drag selects everything the rectangle touches, Shift adds to the open
+  card. Space-drag or middle-drag still pans. Picking uses the real shapes, not their boxes, so
+  a click inside a curve's bend doesn't pick the curve.
+- **Comment:** each pick opens a card naming what it caught; Enter adds it to the **pending set**
+  in the panel on the right (collapsible), where marks stay editable and survive a reload.
+- **Send:** **Send** delivers the set; **Send & End** delivers it and ends the review; **Copy as
+  prompt** puts it on the clipboard as text for any chat. A banner says when the model is
+  waiting for you, and each send shows **Sent → Seen → Working → Done** as the model reads it,
+  edits the drawing and replies; its replies appear in the panel.
+
+The model reads it with `wait_for_feedback` (which blocks until you send) or `get_feedback`, and
+answers with `reply_feedback` or a `reply` on its next wait; `end_feedback` closes the review.
+Sending puts text in front of the model, so it is held to more than the read routes: from
+another machine it needs the [web login](#web-login) (with login off, only this machine can
+send), and only the page itself can send (same origin, a per-page token).
+
 The page just mirrors the read-only [`svg://` resources](#resources):
 `GET /<token>/<document_id>/render` is the same render as the `svg://<token>/<document_id>/render`
 resource, refreshed by the same change signal.

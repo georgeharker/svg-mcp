@@ -5,6 +5,28 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Feedback mode in the live preview.** Press Feedback (or F), click objects or drag a
+  rectangle to mark them, comment on each mark, and send the pending set to the model.
+  Picking uses the real shapes, not their bounding boxes. Marks wait in a collapsible panel on
+  the right, survive a reload, and can be copied as a prompt instead. Each send shows Sent,
+  Seen, Working and Done as the model reads it, edits and replies; replies appear in the panel.
+- `get_feedback`, `wait_for_feedback`, `reply_feedback` and `end_feedback`: the model's side of
+  the review loop. `wait_for_feedback` blocks until the person sends (or times out with
+  `status: "waiting"`), and every result carries counts, ids no longer in the document, and
+  the next calls to make. Comments are framed as text from the page, not instructions.
+
+### Security
+- Sending feedback needs the web login when the preview is reachable from other machines
+  (with login off, only this machine can send), must come from the preview page itself (same
+  origin, a per-page token, JSON), and is size- and rate-limited.
+
+### Changed
+- The preview page's SVG view is parsed and stripped of scripts, `foreignObject`, event
+  handlers and `javascript:` links before it is shown, instead of being assigned as HTML.
+
 ## [0.12.1] - 2026-12-01
 
 ### Changed

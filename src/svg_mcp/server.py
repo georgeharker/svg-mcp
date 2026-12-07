@@ -131,7 +131,8 @@ rendering. Use it instead of writing SVG markup by hand or placing shapes by coo
   `role=`/`kind=`; style keys are CSS names (`stroke-width`, `font-size`).
 - Build, `render_document`, look at the image, adjust. Never hand over SVG you haven't seen.
 - For anything beyond a couple of calls, `start_preview(document_id)` early and give the user
-  the exact `url` it returns.
+  the exact `url` it returns. The person can mark the preview and comment (its Feedback
+  mode): `wait_for_feedback(document_id)` waits for that, then apply it and reply.
 
 The full guide is the `svg-authoring` skill: read `skill://svg-authoring/SKILL.md` (behind
 mcp-combiner, `skill://svg-mcp/svg-authoring/SKILL.md`) before a non-trivial drawing. It
@@ -6581,6 +6582,10 @@ def start_preview(*, document_id: str, port: int | None = None) -> dict[str, str
     After calling this, give the returned ``url`` to the user (e.g. "Live preview: <url> —
     refreshes on each change"). Give it exactly as returned: with web login on it carries a
     short-lived ticket (``?t=``) that signs the user's browser in.
+
+    The page has a Feedback mode: the person marks objects, comments and sends. When you
+    want their review, say so ("press Feedback, mark what to change, Send") and call
+    ``wait_for_feedback``; ``get_feedback`` reads what was sent without waiting.
     """
     _doc(document_id)  # a typo'd id fails here, not as a blank page
     from .config import get_settings  # noqa: PLC0415 — settings are read lazily, as in main()
