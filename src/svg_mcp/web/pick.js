@@ -64,14 +64,55 @@
     }
     return out;
   }
+  // An element's name, as svg-mcp stores it (inkscape:label), for labels on plain shapes.
+  function nameOf(el) {
+    return el.getAttribute('inkscape:label')
+      || el.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') || '';
+  }
+  function plain(el, kind) {
+    const out = { id: idOf(el), kind };
+    // Its name if it has one; text without a name is labelled by its own words.
+    let label = nameOf(el);
+    if (!label && el.localName === 'text') {
+      const words = el.textContent.replace(/\s+/g, ' ').trim();
+      label = words.length > 40 ? words.slice(0, 39) + '…' : words;
+    }
+    if (label) out.label = label;
+    return out;
+  }
+
+  // What a hit element belongs to, most specific first:
+  //   1. a facade (diagram node, edge, chart …), with a slice as its part;
+  //   2. otherwise svg-mcp's own primitive (data-prim: rect, circle, path, text …), a text
+  //      line (tspan) resolving to its whole text;
+  //   3. otherwise the nearest element with an id (an imported SVG without svg-mcp's marks).
   function ownerOf(el) {
     const owner = el.closest(OWNER_SEL);
-    if (!owner) return null;
-    const d = describe(owner);
-    // Only real sub-parts: data-category is stamped on every primitive, so it is no part.
-    const part = el.closest('[data-slice]');
-    if (part && part !== owner && owner.contains(part)) d.part = idOf(part);
-    return d;
+    if (owner) {
+      const d = describe(owner);
+      // Only real sub-parts: data-category is stamped on every primitive, so it is no part.
+      const part = el.closest('[data-slice]');
+      if (part && part !== owner && owner.contains(part)) d.part = idOf(part);
+      return d;
+    }
+    const prim = el.closest('[data-prim]:not([data-prim="tspan"])') || el.closest('[data-prim]');
+    if (prim && !prim.classList.contains('pick-layer')) return plain(prim, prim.getAttribute('data-prim'));
+    for (let n = el; n && !n.classList.contains('pick-layer'); n = n.parentElement) {
+      if (idOf(n)) return plain(n, n.localName);
+    }
+    return null;
+  }
+
+  // The named groups enclosing an element, innermost first: after a shape, Alt-click steps up
+  // through them ("rect banner" -> "group header"). Facade groups are owners already.
+  function groupsAbove(el) {
+    const out = [];
+    for (let n = el.parentElement; n && !n.classList.contains('pick-layer'); n = n.parentElement) {
+      if (n.localName === 'g' && idOf(n) && nameOf(n) && !n.matches(OWNER_SEL)) {
+        out.push(plain(n, 'group'));
+      }
+    }
+    return out;
   }
 
   // Build (or rebuild) the picking layers over the stage's current content, sized to it.
@@ -125,17 +166,24 @@
   // Click: every owner under the point, deduplicated, EXACT hits first (topmost first), then
   // owners hit only through the tolerance. The Alt-click cycle walks this list.
   function pickAt(L, x, y) {
-    const seen = new Set(); const exact = []; const near = [];
+    const seen = new Set(); const exact = []; const near = []; const groups = [];
+    const push = (d, into) => {
+      const key = d.id + '/' + (d.part || '');
+      if (!seen.has(key)) { seen.add(key); into.push(d); }
+    };
     const add = (el, into) => {
       const d = ownerOf(el);
       if (!d) return;
-      const key = d.id + '/' + (d.part || '');
-      if (!seen.has(key)) { seen.add(key); into.push(d); }
+      push(d, into);
+      for (const g of groupsAbove(el)) groups.push(g);
     };
     const hits = document.elementsFromPoint(x, y);
     for (const h of hits) if (L.exact.contains(h) && h !== L.exact) add(h, exact);
     for (const h of hits) if (L.tol.contains(h) && h !== L.tol) add(h, near);
-    return exact.concat(near);
+    // Objects under the point first; the groups they sit in last, so Alt-click steps up.
+    const out = exact.concat(near);
+    for (const g of groups) push(g, out);
+    return out;
   }
 
   const inRect = (p, r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;

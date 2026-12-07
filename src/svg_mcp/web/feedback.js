@@ -47,7 +47,7 @@
 
   // ── words for objects ──
   function kindWord(kind) {
-    return ({ 'diagram-node': 'node', 'diagram-edge': 'edge', 'diagram-container': 'group',
+    return ({ 'diagram-node': 'node', 'diagram-edge': 'edge', 'diagram-container': 'container',
               'callout-card': 'card' })[kind] || kind || 'object';
   }
   function labelOf(id) {
