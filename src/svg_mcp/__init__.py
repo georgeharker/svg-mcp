@@ -14,4 +14,4 @@ The package is layered (see DESIGN.md):
 
 """
 
-__version__ = "0.13.0-dev.1"
+__version__ = "0.13.0"
