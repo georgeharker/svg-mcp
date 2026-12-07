@@ -17,7 +17,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.skills import SkillsClientExtension
 
-from svg_mcp import skill_install
+from svg_mcp import __version__, skill_install
 from svg_mcp.server import _INSTRUCTIONS, mcp
 
 SKILL = "svg-authoring"
@@ -625,3 +625,8 @@ def test_the_directive_keeps_its_cues_always_on() -> None:
     ):
         assert phrase in text, phrase
     assert text.count("**Catch yourself:**") == 3  # one per cue
+
+
+def test_the_server_reports_its_own_version() -> None:
+    """serverInfo.version (and the startup banner) is svg-mcp's version, not fastmcp's."""
+    assert mcp.version == __version__

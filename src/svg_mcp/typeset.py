@@ -105,6 +105,25 @@ def list_font_families() -> list[str]:
     return sorted({display for display, *_rest in _scan_fonts()}, key=str.lower)
 
 
+def _units_per_em(font: TTFont) -> int:
+    """The font's design units per em. fontTools fills a table's fields in at load time, so
+    its stubs don't declare them; read it by name and check it is a usable number."""
+    upem = getattr(font["head"], "unitsPerEm", None)
+    if not isinstance(upem, int) or upem <= 0:
+        raise ValueError("this font has no usable unitsPerEm in its head table")
+    return upem
+
+
+def _char_map(font: TTFont) -> dict[int, str]:
+    """Code point -> glyph name. A font with no Unicode cmap (or no cmap table) maps nothing,
+    so every character falls back to .notdef rather than crashing."""
+    try:
+        best = font.getBestCmap()
+    except KeyError:  # no cmap table at all
+        return {}
+    return dict(best) if best is not None else {}
+
+
 def _load_font(family: str, bold: bool, italic: bool) -> TTFont:
     index = _font_index()
     family_lower = family.lower()
@@ -137,8 +156,8 @@ def glyph_run(
     run advanced, so a caller can place subsequent runs.
     """
     font = _load_font(font_family, bold, italic)
-    scale = font_size / font["head"].unitsPerEm
-    cmap = font.getBestCmap()
+    scale = font_size / _units_per_em(font)
+    cmap = _char_map(font)
     glyph_set = font.getGlyphSet()
     metrics = font["hmtx"].metrics
 
@@ -197,8 +216,8 @@ def text_on_path_d(
     dropped. Ported from the resvg/usvg text-on-path layout (MIT).
     """
     font = _load_font(font_family, bold, italic)
-    scale = font_size / font["head"].unitsPerEm
-    cmap = font.getBestCmap()
+    scale = font_size / _units_per_em(font)
+    cmap = _char_map(font)
     glyph_set = font.getGlyphSet()
     metrics = font["hmtx"].metrics
 
@@ -234,8 +253,8 @@ def measure_text(
     """Return (width, height) in user units for a single run — its advance width and line
     height (ascender − descender). Lets a caller fit/center text without a render round-trip."""
     font = _load_font(font_family, bold, italic)
-    scale = font_size / font["head"].unitsPerEm
-    cmap = font.getBestCmap()
+    scale = font_size / _units_per_em(font)
+    cmap = _char_map(font)
     metrics = font["hmtx"].metrics
     width = 0.0
     for char in text:

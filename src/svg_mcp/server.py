@@ -61,8 +61,8 @@ from pydantic import AnyUrl, BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import __version__, ops
 from . import feedback as _feedback
-from . import ops
 from . import preview as _preview
 from . import webgate as _webgate
 from . import widget as _widget
@@ -139,7 +139,7 @@ mcp-combiner, `skill://svg-mcp/svg-authoring/SKILL.md`) before a non-trivial dra
 indexes references for diagrams, charts, themes, styling, text, effects, editing and export.
 """
 
-mcp: FastMCP = FastMCP(name="svg-mcp", instructions=_INSTRUCTIONS)
+mcp: FastMCP = FastMCP(name="svg-mcp", version=__version__, instructions=_INSTRUCTIONS)
 
 #: The packaged guidance skill (SEP-2640 / Agent Skills): served as skill://svg-authoring/...
 #: resources, plus skills/list and skills/get on 2026-era sessions. The installers in
