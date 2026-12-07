@@ -5,7 +5,7 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.13.0-dev.0] - 2026-12-07
 
 ### Added
 - **Feedback mode in the live preview.** Press Feedback (or F), click objects or drag a
@@ -385,6 +385,7 @@ Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in 
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.13.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0-dev.0
 [0.12.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0
 [0.12.0-dev.6]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0-dev.5...v0.12.0-dev.6
