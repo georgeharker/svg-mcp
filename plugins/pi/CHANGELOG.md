@@ -5,6 +5,14 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0-dev.1] - 2026-12-07
+
+### Fixed
+- Feedback mode: clicking a plain shape (a rect, circle, path or text drawn with the
+  primitives) picked nothing; only diagram and chart objects were recognised. A click now
+  finds the shape itself, named by its name (unnamed text by its words), and Alt-click steps
+  up through the named groups it sits in. Imported SVG elements with an id are found too.
+
 ## [0.13.0-dev.0] - 2026-12-07
 
 ### Added
@@ -385,6 +393,7 @@ Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in 
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.13.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.13.0-dev.0...v0.13.0-dev.1
 [0.13.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0-dev.0
 [0.12.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/georgeharker/svg-mcp/compare/v0.11.2...v0.12.0
