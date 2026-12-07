@@ -1,0 +1,223 @@
+// svg-mcp preview: safe SVG parsing, and picking for Feedback mode.
+//
+// Picking (design: "Preview picking happens in the browser on real geometry"): two invisible
+// copies of the drawing sit over whatever the page shows (the PNG render or the SVG view).
+//   exact  — the drawing as drawn; the browser's own hit-testing on the real geometry.
+//   tol    — the same, strokes widened to TOL_PX screen pixels (non-scaling), for tolerance.
+// A click ranks owners hit on the exact copy (topmost first) before those hit only through
+// the tolerance, so a thin line 2px away never beats the label actually under the pointer.
+// A drag selects whatever the rectangle INTERSECTS, by real geometry, never bounding boxes.
+// Owners are svg-mcp facades, found through the data-* spec each facade's root group carries.
+// Verified in Chrome 158 against an svg-mcp fixture (crossing edges, splines, a donut, a zone).
+(() => {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const OWNER_ATTRS = [
+    'data-diagram-node', 'data-diagram-edge', 'data-diagram-container', 'data-chart',
+    'data-legend', 'data-callout', 'data-callout-card', 'data-table',
+  ];
+  const OWNER_SEL = OWNER_ATTRS.map((a) => '[' + a + ']').join(',');
+  const TOL_PX = 8;     // click tolerance for strokes, in screen pixels
+  const SAMPLE_PX = 3;  // spacing of path samples for drags, in screen pixels
+  const GEOMETRY = 'path,line,polyline,polygon,rect,circle,ellipse';
+
+  // Parse SVG source into a detached <svg>, with everything executable removed: scripts and
+  // foreignObject (HTML inside SVG), every on* handler, and javascript: links. Used for the
+  // visible SVG view and the picking layers alike; innerHTML would still fire handlers.
+  function parse(text) {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) {
+      return null;
+    }
+    root.querySelectorAll('script, foreignObject').forEach((n) => n.remove());
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      for (const attr of [...el.attributes]) {
+        const name = attr.name.toLowerCase();
+        const value = attr.value.replace(/[\s\u0000-\u001f]/g, '').toLowerCase();
+        if (name.startsWith('on')) el.removeAttribute(attr.name);
+        else if ((name === 'href' || name === 'xlink:href') && value.startsWith('javascript:')) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+    return document.importNode(root, true);
+  }
+
+  // The owning facade of an element in a picking layer, with a finer part where there is
+  // one (a donut slice). Ids live in data-src on the layers (they must not clash with the
+  // visible drawing's ids).
+  function idOf(el) { return el.id || el.getAttribute('data-src') || ''; }
+  function describe(owner) {
+    const attr = OWNER_ATTRS.find((a) => owner.hasAttribute(a));
+    let spec = {};
+    try {
+      spec = JSON.parse(owner.getAttribute(attr) || '{}');
+    } catch {
+      spec = {};  // a corrupt spec: describe the owner by its id alone
+    }
+    const out = { id: idOf(owner), kind: attr.slice(5) };
+    const label = spec.label || spec.title || spec.text || '';
+    if (label) out.label = String(label);
+    if (attr === 'data-diagram-edge') {
+      if (spec.source) out.source = String(spec.source);
+      if (spec.target) out.target = String(spec.target);
+    }
+    return out;
+  }
+  function ownerOf(el) {
+    const owner = el.closest(OWNER_SEL);
+    if (!owner) return null;
+    const d = describe(owner);
+    // Only real sub-parts: data-category is stamped on every primitive, so it is no part.
+    const part = el.closest('[data-slice]');
+    if (part && part !== owner && owner.contains(part)) d.part = idOf(part);
+    return d;
+  }
+
+  // Build (or rebuild) the picking layers over the stage's current content, sized to it.
+  function layers(stage, text, width, height) {
+    stage.querySelectorAll('.pick-layer').forEach((n) => n.remove());
+    const make = (cls) => {
+      const svg = parse(text);
+      if (!svg) return null;
+      svg.removeAttribute('id');
+      svg.querySelectorAll('[id]').forEach((n) => {
+        n.setAttribute('data-src', n.id);
+        n.removeAttribute('id');
+      });
+      svg.setAttribute('class', 'pick-layer ' + cls);
+      svg.setAttribute('width', width);
+      svg.setAttribute('height', height);
+      stage.appendChild(svg);
+      return svg;
+    };
+    const exact = make('pick-exact');
+    const tol = make('pick-tol');
+    if (!exact || !tol) return null;
+    for (const g of tol.querySelectorAll(GEOMETRY)) {
+      const cs = getComputedStyle(g);
+      // Only CLOSED shapes count inside (a hollow box is clickable in its middle). An open
+      // path, line or polyline answers on its stroke only: its implicit fill region (curve to
+      // chord) is not the object, so a click in a spline's bow must not pick it.
+      const tag = g.localName;
+      const open = tag === 'line' || tag === 'polyline'
+        || (tag === 'path' && !/[zZ]\s*$/.test(g.getAttribute('d') || ''));
+      g.style.pointerEvents = open ? 'visibleStroke' : 'visible';
+      if (cs.stroke !== 'none' || open) {
+        g.style.stroke = '#000';
+        g.style.strokeWidth = Math.max(TOL_PX, parseFloat(cs.strokeWidth) || 0) + 'px';
+        g.style.vectorEffect = 'non-scaling-stroke';
+      }
+    }
+    // The highlight layer: visible, empty, same coordinate system; draws outlines and pins.
+    const hl = document.createElementNS(SVG_NS, 'svg');
+    hl.setAttribute('class', 'pick-layer pick-hl');
+    hl.setAttribute('width', width);
+    hl.setAttribute('height', height);
+    const vb = exact.getAttribute('viewBox');
+    if (vb) hl.setAttribute('viewBox', vb);
+    const par = exact.getAttribute('preserveAspectRatio');
+    if (par) hl.setAttribute('preserveAspectRatio', par);
+    stage.appendChild(hl);
+    return { exact, tol, hl };
+  }
+
+  // Click: every owner under the point, deduplicated, EXACT hits first (topmost first), then
+  // owners hit only through the tolerance. The Alt-click cycle walks this list.
+  function pickAt(L, x, y) {
+    const seen = new Set(); const exact = []; const near = [];
+    const add = (el, into) => {
+      const d = ownerOf(el);
+      if (!d) return;
+      const key = d.id + '/' + (d.part || '');
+      if (!seen.has(key)) { seen.add(key); into.push(d); }
+    };
+    const hits = document.elementsFromPoint(x, y);
+    for (const h of hits) if (L.exact.contains(h) && h !== L.exact) add(h, exact);
+    for (const h of hits) if (L.tol.contains(h) && h !== L.tol) add(h, near);
+    return exact.concat(near);
+  }
+
+  const inRect = (p, r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+  const boxesMeet = (a, b) => a.left <= b.right && a.right >= b.left
+    && a.top <= b.bottom && a.bottom >= b.top;
+  const toClient = (el, pt) => new DOMPoint(pt.x, pt.y).matrixTransform(el.getScreenCTM());
+  const toUser = (el, x, y) => new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse());
+
+  // Does this element's real geometry intersect the client-space rectangle?
+  function meets(g, r) {
+    if (!boxesMeet(g.getBoundingClientRect(), r)) return false;  // cheap prefilter only
+    if (g instanceof SVGTextContentElement) {
+      const n = g.getNumberOfChars();
+      for (let i = 0; i < n; i++) {
+        const e = g.getExtentOfChar(i);
+        const a = toClient(g, { x: e.x, y: e.y });
+        const b = toClient(g, { x: e.x + e.width, y: e.y + e.height });
+        const box = { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
+                      top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) };
+        if (boxesMeet(box, r)) return true;
+      }
+      return false;
+    }
+    if (!(g instanceof SVGGeometryElement)) return false;
+    const len = g.getTotalLength();
+    const m = g.getScreenCTM();
+    const scale = Math.hypot(m.a, m.b) || 1;  // user units -> screen px
+    const step = Math.max(SAMPLE_PX / scale, len / 4000);
+    for (let s = 0; s <= len; s += step) if (inRect(toClient(g, g.getPointAtLength(s)), r)) return true;
+    if (inRect(toClient(g, g.getPointAtLength(len)), r)) return true;
+    if (getComputedStyle(g).fill !== 'none') {
+      // A rectangle wholly inside a big fill has no outline sample in it: test its centre
+      // and corners against the fill.
+      const pts = [[(r.left + r.right) / 2, (r.top + r.bottom) / 2], [r.left, r.top],
+                   [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom]];
+      for (const [x, y] of pts) if (g.isPointInFill(toUser(g, x, y))) return true;
+    }
+    return false;
+  }
+
+  // Drag: every owner whose real geometry the rectangle touches, in document order.
+  function pickRect(L, r) {
+    const seen = new Set(); const out = [];
+    for (const g of L.exact.querySelectorAll(GEOMETRY + ',text')) {
+      if (!meets(g, r)) continue;
+      const d = ownerOf(g);
+      if (!d) continue;
+      const key = d.id + '/' + (d.part || '');
+      if (!seen.has(key)) { seen.add(key); out.push(d); }
+    }
+    return out;
+  }
+
+  // Client point -> document user units, and back.
+  function toDoc(L, x, y) {
+    const p = toUser(L.exact, x, y);
+    return { x: p.x, y: p.y };
+  }
+  function fromDoc(L, x, y) {
+    return toClient(L.exact, { x, y });
+  }
+
+  // The layer element for an id (an owner or a part), or null.
+  function find(L, id) {
+    return L.exact.querySelector('[data-src="' + CSS.escape(id) + '"]');
+  }
+
+  // Draw an outline of one object in the highlight layer, using its real geometry: a copy
+  // placed by the object's full transform, every shape stroked and unfilled.
+  function outline(L, id, cls) {
+    const src = find(L, id);
+    if (!src) return null;
+    const copy = src.cloneNode(true);
+    copy.removeAttribute('transform');
+    const m = L.exact.getScreenCTM().inverse().multiply(src.getScreenCTM());
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('transform', 'matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(' ') + ')');
+    g.setAttribute('class', cls);
+    g.appendChild(copy);
+    L.hl.appendChild(g);
+    return g;
+  }
+
+  window.svgPick = { parse, layers, pickAt, pickRect, toDoc, fromDoc, find, outline, ownerOf };
+})();

@@ -495,3 +495,32 @@ class TestVerbs:
                 assert after["status"] == "ended" and after["ended_by"] == "user"
 
         asyncio.run(scenario())
+
+
+# ── the page ───────────────────────────────────────────────────────
+
+
+class TestPage:
+    def test_the_page_inlines_its_scripts_and_has_the_feedback_controls(self, site: _Site) -> None:
+        status, page = _http(site.port, "GET", f"/{TOKEN}/doc1/")
+        assert status == 200
+        assert "/*__PICK_JS__*/" not in page and "/*__FEEDBACK_JS__*/" not in page
+        assert "window.svgPick" in page and "window.svgFeedback" in page
+        for control in (
+            'id="fb-toggle"',
+            'id="fb-panel"',
+            'id="fb-collapse"',
+            'id="fb-send"',
+            'id="fb-send-end"',
+            'id="fb-copy"',
+            'id="fb-banner"',
+        ):
+            assert control in page, control
+
+    def test_the_svg_view_is_parsed_never_assigned_as_html(self) -> None:
+        """The SVG view and the picking layers go through svgPick.parse, which strips
+        scripts, foreignObject, on* handlers and javascript: links; nothing sets innerHTML."""
+        page = preview._page_template()
+        assert "innerHTML =" not in page and ".innerHTML=" not in page
+        assert "svgPick.parse(svg)" in page
+        assert "querySelectorAll('script, foreignObject')" in page

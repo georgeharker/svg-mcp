@@ -28,10 +28,12 @@ With ``web_auth`` on, every route but the login pages passes svg_mcp.webgate fir
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
 from urllib.parse import urlparse, urlsplit
 
 from . import feedback, webauth, webgate
@@ -337,7 +339,7 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
         def _page(self) -> str:
             # The page reads its token and document from the URL, so it must know the
             # public prefix to skip (a proxy's /svg/ mount); injected as JSON, never raw.
-            return _PAGE.replace("__SVG_MCP_PREFIX__", json.dumps(self.preview.prefix))
+            return _page_template().replace("__SVG_MCP_PREFIX__", json.dumps(self.preview.prefix))
 
         def _not_found(self) -> None:
             """The one 404 every refused preview route returns, byte for byte."""
@@ -606,288 +608,12 @@ _INDEX_PAGE = (
 )
 
 
-_PAGE = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>svg-mcp preview</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; font: 13px/1.4 system-ui, sans-serif;
-         background: #1a1b1e; color: #e6e6e6; }
-  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px;
-           background: #232428; border-bottom: 1px solid #34363b; flex: none; }
-  header .title { font-weight: 600; }
-  header .meta { color: #9aa0a6; font-variant-numeric: tabular-nums; }
-  header .spacer { flex: 1; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: #f0883e;
-         box-shadow: 0 0 6px #f0883e; transition: background .2s, box-shadow .2s; }
-  .dot.live { background: #57ab5a; box-shadow: 0 0 6px #57ab5a; }
-  .group { display: flex; align-items: center; gap: 4px; }
-  button, .save a { background: #2f3136; color: #e6e6e6; border: 1px solid #44464c;
-           border-radius: 6px; padding: 4px 9px; font: inherit; cursor: pointer;
-           text-decoration: none; }
-  button:hover, .save a:hover { background: #3a3d43; }
-  button.on { background: #3b5070; border-color: #4b6a96; }
-  .save { position: relative; }
-  .save > button::after { content: " \\25BE"; color: #9aa0a6; }
-  .save .menu { display: none; position: absolute; right: 0; top: 110%; z-index: 10;
-                flex-direction: column; gap: 2px; padding: 6px; background: #232428;
-                border: 1px solid #44464c; border-radius: 8px; min-width: 120px; }
-  .save.open .menu { display: flex; }
-  #bd-color { width: 24px; height: 26px; padding: 0; border: 1px solid #44464c;
-              border-radius: 6px; background: #2f3136; cursor: pointer; }
-  .swatch { width: 22px; height: 22px; padding: 0; border: 1px solid #44464c;
-            border-radius: 5px; cursor: pointer; }
-  .swatch.on, #backdrop button.on { outline: 2px solid #4b6a96; outline-offset: 1px; }
-  main { flex: 1; overflow: auto; display: grid; place-items: center; padding: 24px;
-         background-color: #141517;
-         background-image: linear-gradient(45deg,#1d1e21 25%,transparent 25%),
-                           linear-gradient(-45deg,#1d1e21 25%,transparent 25%),
-                           linear-gradient(45deg,transparent 75%,#1d1e21 75%),
-                           linear-gradient(-45deg,transparent 75%,#1d1e21 75%);
-         background-size: 22px 22px; background-position: 0 0,0 11px,11px -11px,-11px 0; }
-  main.pannable { cursor: grab; }
-  main.dragging { cursor: grabbing; }
-  main.dragging #stage { transition: none; }
-  #stage { transform-origin: center; transition: transform .08s ease-out;
-           box-shadow: 0 8px 40px rgba(0,0,0,.5); background: #fff; }
-  #stage img, #stage svg { display: block; max-width: none; -webkit-user-drag: none;
-           user-select: none; }
-  .doc-index { list-style: none; margin: 0; padding: 24px; font: 15px system-ui; }
-  .doc-index li { margin: 8px 0; }
-  .doc-index a { color: #e6e6e6; }
-</style>
-</head>
-<body>
-<header>
-  <span class="dot" id="dot" title="connection"></span>
-  <span class="title">svg-mcp</span>
-  <span class="meta" id="meta">waiting for document…</span>
-  <span class="spacer"></span>
-  <div class="group">
-    <button id="view-png" class="on">PNG</button>
-    <button id="view-svg">SVG</button>
-  </div>
-  <div class="group">
-    <button id="zoom-out">−</button>
-    <button id="zoom-fit">Fit</button>
-    <button id="zoom-in">+</button>
-  </div>
-  <div class="group" id="backdrop" title="preview backdrop">
-    <button data-bd="checker" class="on" title="checkerboard">▦</button>
-    <button class="swatch" data-bd="#ffffff" style="background:#ffffff" title="white"></button>
-    <button class="swatch" data-bd="#d4d4d4" style="background:#d4d4d4" title="light grey"></button>
-    <button class="swatch" data-bd="#808080" style="background:#808080" title="grey"></button>
-    <button class="swatch" data-bd="#404040" style="background:#404040" title="dark grey"></button>
-    <button class="swatch" data-bd="#111111" style="background:#111111" title="black"></button>
-    <input type="color" id="bd-color" value="#1e293b" title="custom backdrop">
-  </div>
-  <div class="save" id="save">
-    <button>Save</button>
-    <div class="menu" id="save-menu"></div>
-  </div>
-</header>
-<main><div id="stage"></div></main>
-<script>
-const stage = document.getElementById('stage');
-const view = document.querySelector('main');
-const dot = document.getElementById('dot');
-const meta = document.getElementById('meta');
-// Served at /<token>/<document_id>/ (one document) or /<token>/ (the session's index). Every
-// API call is scoped to the session token, so two chats sharing the server never see each
-// other's documents; a document page stays on its document.
-const prefix = __SVG_MCP_PREFIX__;  // a reverse proxy's mount ("" when none)
-const path = prefix && location.pathname.startsWith(prefix + '/')
-  ? location.pathname.slice(prefix.length) : location.pathname;
-const segs = path.split('/').filter(Boolean);
-const base = prefix + '/' + (segs[0] || '');
-const docId = segs[1] || null;
-const docBase = docId ? base + '/' + encodeURIComponent(docId) : null;
-let mode = 'png';      // 'png' | 'svg'
-let scale = 1;
-let vector = false;
-
-function pannable(){
-  // Measure the stage's actual transformed box. getBoundingClientRect() forces a synchronous
-  // layout, so it reflects the current scale immediately — unlike scrollWidth/scrollHeight, which
-  // lag a transform change by a tick and would leave the class stale right after a zoom reset.
-  const r = stage.getBoundingClientRect();
-  return r.width > view.clientWidth + 1 || r.height > view.clientHeight + 1;
-}
-function applyScale(){
-  stage.style.transform = 'scale(' + scale + ')';
-  view.classList.toggle('pannable', pannable());
-}
-function zoom(f){ scale = Math.min(Math.max(scale*f, 0.05), 16); applyScale(); }
-document.getElementById('zoom-in').onclick = () => zoom(1.25);
-document.getElementById('zoom-out').onclick = () => zoom(0.8);
-document.getElementById('zoom-fit').onclick = () => { scale = 1; applyScale(); };
-
-// Backdrop behind the (possibly transparent) artwork — controllable here AND from MCP.
-let backdrop = 'checker';
-function applyBackdrop(bd){
-  backdrop = bd || 'checker';
-  const named = {white:'#ffffff', black:'#111111', grey:'#808080', gray:'#808080'};
-  if (backdrop === 'checker') {
-    view.style.backgroundImage = '';   // fall back to the CSS checkerboard
-    view.style.backgroundColor = '';
-  } else {
-    view.style.backgroundImage = 'none';
-    view.style.backgroundColor = named[backdrop] || backdrop;
-  }
-  document.querySelectorAll('#backdrop button').forEach(
-    b => b.classList.toggle('on', b.dataset.bd === backdrop)
-  );
-}
-document.querySelectorAll('#backdrop button').forEach(b => {
-  b.onclick = () => applyBackdrop(b.dataset.bd);
-});
-document.getElementById('bd-color').oninput = (e) => applyBackdrop(e.target.value);
-
-// Drag to pan when zoomed in (adjusts scroll, so it cooperates with centering).
-let drag = null;
-view.addEventListener('pointerdown', (e) => {
-  if (!pannable() || e.button !== 0) return;
-  drag = {x: e.clientX, y: e.clientY, left: view.scrollLeft, top: view.scrollTop};
-  view.classList.add('dragging');
-  view.setPointerCapture(e.pointerId);
-  e.preventDefault();
-});
-view.addEventListener('pointermove', (e) => {
-  if (!drag) return;
-  view.scrollLeft = drag.left - (e.clientX - drag.x);
-  view.scrollTop = drag.top - (e.clientY - drag.y);
-});
-function endDrag(e){
-  if (!drag) return;
-  drag = null;
-  view.classList.remove('dragging');
-  if (e.pointerId != null) view.releasePointerCapture(e.pointerId);
-}
-view.addEventListener('pointerup', endDrag);
-view.addEventListener('pointercancel', endDrag);
-view.addEventListener('dragstart', (e) => e.preventDefault());  // kill native image drag-ghost
-
-const btnPng = document.getElementById('view-png');
-const btnSvg = document.getElementById('view-svg');
-function setMode(m){
-  mode = m;
-  btnPng.classList.toggle('on', m === 'png');
-  btnSvg.classList.toggle('on', m === 'svg');
-  refresh();
-}
-btnPng.onclick = () => setMode('png');
-btnSvg.onclick = () => setMode('svg');
-
-const save = document.getElementById('save');
-save.querySelector('button').onclick = (e) => {
-  e.stopPropagation();
-  save.classList.toggle('open');
-};
-document.body.addEventListener('click', () => save.classList.remove('open'));
-
-function buildSaveMenu(){
-  const formats = [['png','PNG'],['svg','SVG'],['webp','WebP'],['jpeg','JPEG']];
-  if (vector) formats.push(['pdf','PDF']);
-  document.getElementById('save-menu').innerHTML = formats.map(([f,label]) =>
-    '<a href="' + docBase + '/export.' + f + '" download="' + docId + '.' + f + '">'
-      + label + '</a>'
-  ).join('');
-}
-
-let gen = -1;
-let lastServerBackdrop = null;
-let es = null;
-let ended = false;
-function showEnded(){
-  // The session ended (or never existed): its routes now 404. Stop listening and say so.
-  ended = true;
-  if (es) es.close();
-  dot.classList.remove('live');
-  meta.textContent = 'session ended';
-  stage.replaceChildren();
-}
-async function refresh(){
-  if (ended) return;
-  let r;
-  try {
-    r = await fetch(base + '/version', {cache:'no-store'});
-  } catch (_e) {
-    dot.classList.remove('live');  // the preview server itself is down: just go quiet
-    return;
-  }
-  if (r.status === 404) { showEnded(); return; }
-  if (!r.ok) return;
-  const v = await r.json();
-  gen = v.gen;
-  if (v.vector !== vector) { vector = v.vector; buildSaveMenu(); }
-  // MCP-set backdrop wins when it actually changes; local picks persist between server changes.
-  if (v.backdrop !== undefined && v.backdrop !== lastServerBackdrop) {
-    lastServerBackdrop = v.backdrop;
-    applyBackdrop(v.backdrop);
-  }
-  let docs = [];
-  try {
-    docs = (await (await fetch(base + '/documents', {cache:'no-store'})).json()).documents || [];
-  } catch (_e) {}
-  if (!docId) { showIndex(docs); return; }
-  const d = docs.find(x => x.id === docId);
-  if (!d) {
-    meta.textContent = docId + ' — not open in this session';
-    stage.replaceChildren();
-    return;
-  }
-  const size = d.width ? '  ·  ' + Math.round(d.width) + '×' + Math.round(d.height) : '';
-  meta.textContent = d.id + size;
-  if (mode === 'png') {
-    const img = new Image();
-    img.draggable = false;
-    img.onload = () => { stage.replaceChildren(img); applyScale(); };
-    img.src = docBase + '/render?v=' + gen;
-  } else {
-    const svg = await (await fetch(docBase + '/svg?v=' + gen, {cache:'no-store'})).text();
-    stage.innerHTML = svg;  // innerHTML does not execute scripts embedded in the SVG
-    applyScale();
-  }
-}
-
-// The session index (/<token>/): one link per open document, opening its own page.
-function showIndex(docs){
-  meta.textContent = docs.length ? 'documents in this session' : 'no documents yet';
-  const list = document.createElement('ul');
-  list.className = 'doc-index';
-  for (const d of docs) {
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = base + '/' + encodeURIComponent(d.id) + '/';
-    const dims = d.width ? '  ·  ' + Math.round(d.width) + '×' + Math.round(d.height) : '';
-    a.textContent = d.id + dims;
-    li.appendChild(a);
-    list.appendChild(li);
-  }
-  stage.replaceChildren(list);
-}
-
-function connect(){
-  es = new EventSource(base + '/events');
-  es.onopen = () => dot.classList.add('live');
-  es.addEventListener('change', refresh);
-  // A dropped stream may mean the session ended: refresh() checks, and stops if so.
-  es.onerror = () => { dot.classList.remove('live'); refresh(); };
-}
-// The index page shows links, not a drawing: hide the drawing controls there.
-if (!docId) {
-  document.querySelectorAll('header .group, #save').forEach(el => { el.style.display = 'none'; });
-} else {
-  buildSaveMenu();
-}
-connect();
-refresh();
-</script>
-</body>
-</html>
-"""
+@functools.cache
+def _page_template() -> str:
+    """The page (web/preview.html) with its scripts (web/pick.js, web/feedback.js) inlined:
+    one self-contained document, so the page needs no other routes. Read once."""
+    web = resources.files("svg_mcp") / "web"
+    page = (web / "preview.html").read_text(encoding="utf-8")
+    for marker, name in (("/*__PICK_JS__*/", "pick.js"), ("/*__FEEDBACK_JS__*/", "feedback.js")):
+        page = page.replace(marker, (web / name).read_text(encoding="utf-8"))
+    return page

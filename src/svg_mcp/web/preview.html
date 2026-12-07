@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>svg-mcp preview</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 13px/1.4 system-ui, sans-serif;
+         background: #1a1b1e; color: #e6e6e6; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+           background: #232428; border-bottom: 1px solid #34363b; flex: none; }
+  header .title { font-weight: 600; }
+  header .meta { color: #9aa0a6; font-variant-numeric: tabular-nums; }
+  header .spacer { flex: 1; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #f0883e;
+         box-shadow: 0 0 6px #f0883e; transition: background .2s, box-shadow .2s; }
+  .dot.live { background: #57ab5a; box-shadow: 0 0 6px #57ab5a; }
+  .group { display: flex; align-items: center; gap: 4px; }
+  button, .save a { background: #2f3136; color: #e6e6e6; border: 1px solid #44464c;
+           border-radius: 6px; padding: 4px 9px; font: inherit; cursor: pointer;
+           text-decoration: none; }
+  button:hover, .save a:hover { background: #3a3d43; }
+  button.on { background: #3b5070; border-color: #4b6a96; }
+  .save { position: relative; }
+  .save > button::after { content: " \25BE"; color: #9aa0a6; }
+  .save .menu { display: none; position: absolute; right: 0; top: 110%; z-index: 10;
+                flex-direction: column; gap: 2px; padding: 6px; background: #232428;
+                border: 1px solid #44464c; border-radius: 8px; min-width: 120px; }
+  .save.open .menu { display: flex; }
+  #bd-color { width: 24px; height: 26px; padding: 0; border: 1px solid #44464c;
+              border-radius: 6px; background: #2f3136; cursor: pointer; }
+  .swatch { width: 22px; height: 22px; padding: 0; border: 1px solid #44464c;
+            border-radius: 5px; cursor: pointer; }
+  .swatch.on, #backdrop button.on { outline: 2px solid #4b6a96; outline-offset: 1px; }
+  main { flex: 1; overflow: auto; display: grid; place-items: center; padding: 24px;
+         background-color: #141517;
+         background-image: linear-gradient(45deg,#1d1e21 25%,transparent 25%),
+                           linear-gradient(-45deg,#1d1e21 25%,transparent 25%),
+                           linear-gradient(45deg,transparent 75%,#1d1e21 75%),
+                           linear-gradient(-45deg,transparent 75%,#1d1e21 75%);
+         background-size: 22px 22px; background-position: 0 0,0 11px,11px -11px,-11px 0; }
+  main.pannable { cursor: grab; }
+  main.dragging { cursor: grabbing; }
+  main.dragging #stage { transition: none; }
+  #stage { transform-origin: center; transition: transform .08s ease-out;
+           box-shadow: 0 8px 40px rgba(0,0,0,.5); background: #fff; }
+  #stage img, #stage svg { display: block; max-width: none; -webkit-user-drag: none;
+           user-select: none; }
+  .doc-index { list-style: none; margin: 0; padding: 24px; font: 15px system-ui; }
+  .doc-index li { margin: 8px 0; }
+  .doc-index a { color: #e6e6e6; }
+
+  /* ── Feedback mode ───────────────────────────────────────────── */
+  #workspace { flex: 1; display: flex; min-height: 0; }
+  #workspace main { min-width: 0; }
+  #stage { position: relative; }
+  .pick-layer { position: absolute; left: 0; top: 0; overflow: visible; }
+  .pick-exact, .pick-tol { opacity: 0; }
+  .pick-hl { pointer-events: none; }
+  .pick-hl g * { fill: none !important; stroke-width: 2.5px !important;
+                 vector-effect: non-scaling-stroke; stroke-dasharray: none !important; }
+  .pick-hl .hl-hover * { stroke: #4ea1ff !important; }
+  .pick-hl .hl-sel * { stroke: #f0b429 !important; stroke-width: 3px !important; }
+  .pick-hl .hl-mark * { stroke: #e5534b !important; stroke-width: 2px !important; opacity: .75; }
+  .pick-hl .hl-focus * { stroke: #ff7b72 !important; stroke-width: 3.5px !important; }
+  .pick-hl .fb-pin circle { fill: #e5534b !important; stroke: #fff !important;
+                            stroke-width: 1.5px !important; }
+  .pick-hl .fb-pin.new circle { fill: #f0b429 !important; }
+  .pick-hl .fb-pin .fb-lead { stroke: #e5534b !important; stroke-width: 1.5px !important; }
+  .pick-hl .fb-pin.new .fb-lead { stroke: #f0b429 !important; }
+  .pick-hl .fb-pin.focus circle { fill: #ff7b72 !important; }
+  .pick-hl .fb-pin text { fill: #fff !important; stroke: none !important; font: 600 11px system-ui;
+                          text-anchor: middle; dominant-baseline: central; }
+  .pick-hl .fb-pin .fb-region { fill: rgba(229,83,75,.08) !important; stroke: #e5534b !important;
+                                stroke-dasharray: 4 3 !important; stroke-width: 1.5px !important; }
+  body.fb-on header { box-shadow: inset 0 -2px 0 #d29922; }
+  body.fb-on main { cursor: crosshair; }
+  body.fb-on main.fb-panning { cursor: grab; }
+  #fb-toggle.on { background: #5a4214; border-color: #d29922; }
+  #fb-count { margin-left: 4px; padding: 0 6px; border-radius: 9px; background: #e5534b;
+              color: #fff; font-size: 11px; }
+  #fb-banner { display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+               background: #2d2412; border-bottom: 1px solid #5a4214; color: #f2cc60; }
+  #fb-banner[hidden] { display: none; }
+  #fb-panel { display: none; flex: none; width: 330px; flex-direction: column;
+              background: #1f2023; border-left: 1px solid #34363b; min-height: 0; }
+  body.fb-on #fb-panel { display: flex; }
+  #fb-panel.collapsed { width: 38px; }
+  #fb-panel.collapsed > :not(.fb-head) { display: none; }
+  #fb-panel.collapsed .fb-head .fb-title { display: none; }
+  .fb-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+             border-bottom: 1px solid #34363b; }
+  .fb-head .fb-title { font-weight: 600; flex: 1; }
+  #fb-collapse { padding: 2px 7px; }
+  #fb-panel.collapsed #fb-collapse { transform: scaleX(-1); }
+  .fb-status { padding: 6px 10px; font-size: 12px; color: #9aa0a6; }
+  .fb-status.waiting { color: #57ab5a; }
+  .fb-status.queued { color: #d29922; }
+  .fb-status.ended { color: #e5534b; }
+  #fb-pending { overflow: auto; padding: 4px 10px; flex: 1 1 40%; min-height: 60px; }
+  .fb-empty { color: #9aa0a6; margin: 8px 0; }
+  .fb-mark { border: 1px solid #34363b; border-radius: 8px; padding: 6px; margin: 6px 0;
+             background: #232428; }
+  .fb-mark.focus { border-color: #ff7b72; }
+  .fb-mark-head { display: flex; align-items: flex-start; gap: 6px; }
+  .fb-num { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #e5534b;
+            color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; }
+  .fb-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+  .fb-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 4px 1px 7px;
+             border-radius: 10px; background: #2f3a4c; font-size: 12px; }
+  .fb-chip.stale { background: #4c2f2f; text-decoration: line-through; }
+  .fb-chip.none { background: transparent; color: #9aa0a6; font-style: italic; padding: 1px 0; }
+  .fb-x { padding: 0 5px; border: none; background: transparent; color: #9aa0a6; line-height: 1; }
+  .fb-x:hover { color: #fff; background: transparent; }
+  #fb-panel textarea, #fb-card textarea { width: 100%; margin-top: 5px; resize: vertical;
+             background: #141517; color: #e6e6e6; border: 1px solid #44464c; border-radius: 6px;
+             padding: 5px 7px; font: inherit; }
+  .fb-compose { padding: 6px 10px; border-top: 1px solid #34363b; }
+  .fb-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .fb-actions .grow { flex: 1; }
+  button.primary { background: #2f6f3e; border-color: #3f8f52; }
+  button.primary:hover { background: #378048; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #fb-note { min-height: 16px; margin-top: 5px; font-size: 12px; color: #d29922; }
+  #fb-note a { color: #79c0ff; }
+  #fb-convo { overflow: auto; flex: 1 1 35%; padding: 4px 10px 10px;
+              border-top: 1px solid #34363b; min-height: 40px; }
+  .fb-entry { margin: 8px 0; padding: 6px 8px; border-radius: 8px; background: #232428; }
+  .fb-entry.model { background: #1d2b22; border: 1px solid #2f4d38; }
+  .fb-who { font-size: 11px; color: #9aa0a6; margin-bottom: 2px; }
+  .fb-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .fb-receipts { display: flex; gap: 4px; margin-top: 4px; }
+  .fb-step { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #2a2b2f; color: #5f6368; }
+  .fb-step.lit { background: #2f3a4c; color: #c9d1d9; }
+  #fb-card { position: fixed; z-index: 30; width: 320px; padding: 8px; border-radius: 10px;
+             background: #232428; border: 1px solid #d29922; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
+  #fb-card .fb-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  #fb-card .fb-hint { flex: 1; font-size: 11px; color: #9aa0a6; }
+  #fb-band { position: fixed; z-index: 25; border: 1.5px dashed #f0b429;
+             background: rgba(240,180,41,.08); pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot" title="connection"></span>
+  <span class="title">svg-mcp</span>
+  <span class="meta" id="meta">waiting for document…</span>
+  <span class="spacer"></span>
+  <div class="group">
+    <button id="view-png" class="on">PNG</button>
+    <button id="view-svg">SVG</button>
+  </div>
+  <div class="group">
+    <button id="zoom-out">−</button>
+    <button id="zoom-fit">Fit</button>
+    <button id="zoom-in">+</button>
+  </div>
+  <div class="group" id="backdrop" title="preview backdrop">
+    <button data-bd="checker" class="on" title="checkerboard">▦</button>
+    <button class="swatch" data-bd="#ffffff" style="background:#ffffff" title="white"></button>
+    <button class="swatch" data-bd="#d4d4d4" style="background:#d4d4d4" title="light grey"></button>
+    <button class="swatch" data-bd="#808080" style="background:#808080" title="grey"></button>
+    <button class="swatch" data-bd="#404040" style="background:#404040" title="dark grey"></button>
+    <button class="swatch" data-bd="#111111" style="background:#111111" title="black"></button>
+    <input type="color" id="bd-color" value="#1e293b" title="custom backdrop">
+  </div>
+  <button id="fb-toggle" title="Feedback mode: mark the drawing and send comments (F)"
+          aria-pressed="false">Feedback<span id="fb-count" hidden>0</span></button>
+  <div class="save" id="save">
+    <button>Save</button>
+    <div class="menu" id="save-menu"></div>
+  </div>
+</header>
+<div id="fb-banner" hidden>svg-mcp is waiting for your feedback
+  <button id="fb-review" class="primary">Review</button></div>
+<div id="workspace">
+<main><div id="stage"></div></main>
+<aside id="fb-panel" aria-label="Feedback">
+  <div class="fb-head"><span class="fb-title">Feedback</span>
+    <button id="fb-collapse" title="Collapse or expand the panel">»</button></div>
+  <div class="fb-status" id="fb-status"></div>
+  <div id="fb-pending"></div>
+  <div class="fb-compose">
+    <textarea id="fb-message" rows="2" placeholder="A message for the whole drawing (optional)"></textarea>
+    <div class="fb-actions">
+      <button id="fb-send" class="primary" title="Send the pending marks to svg-mcp">Send</button>
+      <button id="fb-send-end" title="Send, and end the review">Send &amp; End</button>
+      <span class="grow"></span>
+      <button id="fb-copy" title="Copy the pending marks as text to paste into a chat">Copy as prompt</button>
+    </div>
+    <div id="fb-note"></div>
+  </div>
+  <div id="fb-convo" aria-label="Conversation"></div>
+</aside>
+</div>
+<script>/*__PICK_JS__*/</script>
+<script>
+const stage = document.getElementById('stage');
+const view = document.querySelector('main');
+const dot = document.getElementById('dot');
+const meta = document.getElementById('meta');
+// Served at /<token>/<document_id>/ (one document) or /<token>/ (the session's index). Every
+// API call is scoped to the session token, so two chats sharing the server never see each
+// other's documents; a document page stays on its document.
+const prefix = __SVG_MCP_PREFIX__;  // a reverse proxy's mount ("" when none)
+const path = prefix && location.pathname.startsWith(prefix + '/')
+  ? location.pathname.slice(prefix.length) : location.pathname;
+const segs = path.split('/').filter(Boolean);
+const base = prefix + '/' + (segs[0] || '');
+const docId = segs[1] || null;
+const docBase = docId ? base + '/' + encodeURIComponent(docId) : null;
+let mode = 'png';      // 'png' | 'svg'
+let scale = 1;
+let vector = false;
+
+function pannable(){
+  // Measure the stage's actual transformed box. getBoundingClientRect() forces a synchronous
+  // layout, so it reflects the current scale immediately — unlike scrollWidth/scrollHeight, which
+  // lag a transform change by a tick and would leave the class stale right after a zoom reset.
+  const r = stage.getBoundingClientRect();
+  return r.width > view.clientWidth + 1 || r.height > view.clientHeight + 1;
+}
+function applyScale(){
+  stage.style.transform = 'scale(' + scale + ')';
+  view.classList.toggle('pannable', pannable());
+}
+function zoom(f){ scale = Math.min(Math.max(scale*f, 0.05), 16); applyScale(); }
+document.getElementById('zoom-in').onclick = () => zoom(1.25);
+document.getElementById('zoom-out').onclick = () => zoom(0.8);
+document.getElementById('zoom-fit').onclick = () => { scale = 1; applyScale(); };
+
+// Backdrop behind the (possibly transparent) artwork — controllable here AND from MCP.
+let backdrop = 'checker';
+function applyBackdrop(bd){
+  backdrop = bd || 'checker';
+  const named = {white:'#ffffff', black:'#111111', grey:'#808080', gray:'#808080'};
+  if (backdrop === 'checker') {
+    view.style.backgroundImage = '';   // fall back to the CSS checkerboard
+    view.style.backgroundColor = '';
+  } else {
+    view.style.backgroundImage = 'none';
+    view.style.backgroundColor = named[backdrop] || backdrop;
+  }
+  document.querySelectorAll('#backdrop button').forEach(
+    b => b.classList.toggle('on', b.dataset.bd === backdrop)
+  );
+}
+document.querySelectorAll('#backdrop button').forEach(b => {
+  b.onclick = () => applyBackdrop(b.dataset.bd);
+});
+document.getElementById('bd-color').oninput = (e) => applyBackdrop(e.target.value);
+
+// Drag to pan when zoomed in (adjusts scroll, so it cooperates with centering).
+let drag = null;
+view.addEventListener('pointerdown', (e) => {
+  if (!pannable() || (e.button !== 0 && e.button !== 1)) return;
+  drag = {x: e.clientX, y: e.clientY, left: view.scrollLeft, top: view.scrollTop};
+  view.classList.add('dragging');
+  view.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+view.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  view.scrollLeft = drag.left - (e.clientX - drag.x);
+  view.scrollTop = drag.top - (e.clientY - drag.y);
+});
+function endDrag(e){
+  if (!drag) return;
+  drag = null;
+  view.classList.remove('dragging');
+  if (e.pointerId != null) view.releasePointerCapture(e.pointerId);
+}
+view.addEventListener('pointerup', endDrag);
+view.addEventListener('pointercancel', endDrag);
+view.addEventListener('dragstart', (e) => e.preventDefault());  // kill native image drag-ghost
+
+const btnPng = document.getElementById('view-png');
+const btnSvg = document.getElementById('view-svg');
+function setMode(m){
+  mode = m;
+  btnPng.classList.toggle('on', m === 'png');
+  btnSvg.classList.toggle('on', m === 'svg');
+  refresh();
+}
+btnPng.onclick = () => setMode('png');
+btnSvg.onclick = () => setMode('svg');
+
+const save = document.getElementById('save');
+save.querySelector('button').onclick = (e) => {
+  e.stopPropagation();
+  save.classList.toggle('open');
+};
+document.body.addEventListener('click', () => save.classList.remove('open'));
+
+function buildSaveMenu(){
+  const formats = [['png','PNG'],['svg','SVG'],['webp','WebP'],['jpeg','JPEG']];
+  if (vector) formats.push(['pdf','PDF']);
+  document.getElementById('save-menu').replaceChildren(...formats.map(([f, label]) => {
+    const a = document.createElement('a');
+    a.href = docBase + '/export.' + f;
+    a.download = docId + '.' + f;
+    a.textContent = label;
+    return a;
+  }));
+}
+
+let gen = -1;
+let lastServerBackdrop = null;
+let es = null;
+let ended = false;
+function showEnded(){
+  // The session ended (or never existed): its routes now 404. Stop listening and say so.
+  ended = true;
+  if (es) es.close();
+  dot.classList.remove('live');
+  meta.textContent = 'session ended';
+  stage.replaceChildren();
+}
+async function refresh(){
+  if (ended) return;
+  let r;
+  try {
+    r = await fetch(base + '/version', {cache:'no-store'});
+  } catch (_e) {
+    dot.classList.remove('live');  // the preview server itself is down: just go quiet
+    return;
+  }
+  if (r.status === 404) { showEnded(); return; }
+  if (!r.ok) return;
+  const v = await r.json();
+  gen = v.gen;
+  if (v.vector !== vector) { vector = v.vector; buildSaveMenu(); }
+  // MCP-set backdrop wins when it actually changes; local picks persist between server changes.
+  if (v.backdrop !== undefined && v.backdrop !== lastServerBackdrop) {
+    lastServerBackdrop = v.backdrop;
+    applyBackdrop(v.backdrop);
+  }
+  let docs = [];
+  try {
+    docs = (await (await fetch(base + '/documents', {cache:'no-store'})).json()).documents || [];
+  } catch (_e) {}
+  if (!docId) { showIndex(docs); return; }
+  const d = docs.find(x => x.id === docId);
+  if (!d) {
+    meta.textContent = docId + ' — not open in this session';
+    stage.replaceChildren();
+    return;
+  }
+  const size = d.width ? '  ·  ' + Math.round(d.width) + '×' + Math.round(d.height) : '';
+  meta.textContent = d.id + size;
+  if (mode === 'png') {
+    const img = new Image();
+    img.draggable = false;
+    img.onload = () => {
+      stage.replaceChildren(img);
+      applyScale();
+      if (window.svgFeedback) window.svgFeedback.afterRender();
+    };
+    img.src = docBase + '/render?v=' + gen;
+  } else {
+    const svg = await (await fetch(docBase + '/svg?v=' + gen, {cache:'no-store'})).text();
+    // Parsed and stripped of scripts, foreignObject and on* handlers (pick.js): the drawing
+    // is shown, never run.
+    const el = svgPick.parse(svg);
+    if (el) stage.replaceChildren(el); else stage.replaceChildren();
+    applyScale();
+    if (window.svgFeedback) window.svgFeedback.afterRender();
+  }
+}
+
+// The session index (/<token>/): one link per open document, opening its own page.
+function showIndex(docs){
+  meta.textContent = docs.length ? 'documents in this session' : 'no documents yet';
+  const list = document.createElement('ul');
+  list.className = 'doc-index';
+  for (const d of docs) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = base + '/' + encodeURIComponent(d.id) + '/';
+    const dims = d.width ? '  ·  ' + Math.round(d.width) + '×' + Math.round(d.height) : '';
+    a.textContent = d.id + dims;
+    li.appendChild(a);
+    list.appendChild(li);
+  }
+  stage.replaceChildren(list);
+}
+
+function connect(){
+  es = new EventSource(base + '/events');
+  es.onopen = () => dot.classList.add('live');
+  es.addEventListener('change', refresh);
+  // A dropped stream may mean the session ended: refresh() checks, and stops if so.
+  es.onerror = () => { dot.classList.remove('live'); refresh(); };
+}
+// The index page shows links, not a drawing: hide the drawing controls there.
+if (!docId) {
+  document.querySelectorAll('header .group, #save, #fb-toggle').forEach(el => { el.style.display = 'none'; });
+} else {
+  buildSaveMenu();
+}
+connect();
+refresh();
+</script>
+<script>/*__FEEDBACK_JS__*/</script>
+</body>
+</html>
