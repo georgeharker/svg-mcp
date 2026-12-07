@@ -170,13 +170,25 @@ def from_this_machine(request: GateRequest) -> bool:
 
 
 def admitted(request: GateRequest) -> bool:
-    """Off, from this machine, or signed in (a valid session cookie)."""
+    """Off, from this machine, or signed in for THIS preview.
+
+    A session cookie minted by the login page (no ``sub``) opens every preview on the
+    server. One minted by a ticket (``sub`` = that preview's token) opens only its own:
+    anywhere else it is not admitted here, and ``check`` sends it to the login page. (It
+    once admitted any valid cookie, which skipped that scope check entirely.)"""
     state = _current()
     if state.config.mode != "password" or state.signer is None:
         return True
     if state.config.exempt_local and from_this_machine(request):
         return True
-    return state.signer.verify(request.cookie(webauth.COOKIE), "s") is not None
+    claims = state.signer.verify(request.cookie(webauth.COOKIE), "s")
+    if claims is None:
+        return False
+    sub = claims.get("sub")
+    if sub is None:
+        return True  # the login page's cookie: every preview, by design
+    subject = _ticket_subject(request)
+    return subject is not None and sub == subject
 
 
 def _ticket_subject(request: GateRequest) -> str | None:

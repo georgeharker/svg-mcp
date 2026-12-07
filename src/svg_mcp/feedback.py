@@ -35,6 +35,9 @@ MAX_MARKS = 50
 MAX_SENDS_PER_MINUTE = 30
 #: The longest reply the model may post into the page.
 MAX_REPLY_CHARS = 8000
+#: How much of a review is kept: the last this many conversation entries, and settled
+#: (done) batches beyond this many are dropped oldest first. Unsettled ones always stay.
+MAX_HISTORY = 200
 
 Receipt = Literal["queued", "seen", "working", "done"]
 
@@ -109,6 +112,14 @@ class _Review:
     waiting: int = 0  # tool calls blocked in wait_for_feedback right now
     ended_by: Literal["user", "model"] | None = None
     next_id: int = 1
+
+
+def _trim(review: _Review) -> None:  # caller holds the lock
+    """Keep a long review bounded: drop the oldest settled batches and entries."""
+    while len(review.batches) > MAX_HISTORY and review.batches[0].receipt == "done":
+        review.batches.pop(0)
+    if len(review.conversation) > MAX_HISTORY:
+        del review.conversation[: len(review.conversation) - MAX_HISTORY]
 
 
 class FeedbackRefused(Exception):
@@ -186,6 +197,7 @@ class FeedbackStore:
             review.next_id += 1
             review.batches.append(batch)
             review.conversation.append(Entry("user", now, batch=batch.id))
+            _trim(review)
             if ends_review:
                 review.ended_by = "user"
         self._changed(token)
@@ -300,6 +312,7 @@ class FeedbackStore:
                     batch.receipt = "done"
                     settled += 1
             review.conversation.append(Entry("model", now, text=text))
+            _trim(review)
         self._changed(token)
         return settled
 
@@ -335,7 +348,13 @@ class FeedbackStore:
                     continue
                 digest = _hash(source)
                 for batch in review.batches:
-                    if batch.receipt == "seen" and batch.seen_source != digest:
+                    if batch.receipt != "seen":
+                        continue
+                    if batch.seen_source is None:
+                        # Taken before the document was ever published: this publish is the
+                        # baseline, not a change.
+                        batch.seen_source = digest
+                    elif batch.seen_source != digest:
                         batch.receipt = "working"
                         moved = True
         if moved:

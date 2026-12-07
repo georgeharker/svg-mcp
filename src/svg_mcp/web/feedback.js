@@ -76,7 +76,8 @@
   // ── layers and drawing ──
   async function buildLayers() {
     if (!on) return;
-    const content = [...stage.children].find((c) => !c.classList.contains('pick-layer'));
+    const content = [...stage.children].find(
+      (c) => !c.classList.contains('pick-box') && !c.classList.contains('pick-layer'));
     if (!content) return;
     let text;
     try {
@@ -93,7 +94,7 @@
     renderPanel();
   }
   function dropLayers() {
-    stage.querySelectorAll('.pick-layer').forEach((n) => n.remove());
+    P.clearLayers(stage);
     L = null;
   }
 

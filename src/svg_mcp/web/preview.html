@@ -57,7 +57,10 @@
   #workspace { flex: 1; display: flex; min-height: 0; }
   #workspace main { min-width: 0; }
   #stage { position: relative; }
-  .pick-layer { position: absolute; left: 0; top: 0; overflow: visible; }
+  .svgmcp-scope { display: block; }
+  .pick-box { position: absolute; left: 0; top: 0; }
+  .pick-layer { display: block; overflow: visible; }
+  .pick-hl { position: absolute; left: 0; top: 0; }
   .pick-exact, .pick-tol { opacity: 0; }
   .pick-hl { pointer-events: none; }
   .pick-hl g * { fill: none !important; stroke-width: 2.5px !important;
@@ -362,10 +365,10 @@ async function refresh(){
     img.src = docBase + '/render?v=' + gen;
   } else {
     const svg = await (await fetch(docBase + '/svg?v=' + gen, {cache:'no-store'})).text();
-    // Parsed and stripped of scripts, foreignObject and on* handlers (pick.js): the drawing
-    // is shown, never run.
+    // Parsed and stripped of scripts, foreignObject and on* handlers, its CSS scoped to the
+    // drawing (pick.js): the drawing is shown, never run, and can't restyle the page.
     const el = svgPick.parse(svg);
-    if (el) stage.replaceChildren(el); else stage.replaceChildren();
+    if (el) stage.replaceChildren(svgPick.scoped(el)); else stage.replaceChildren();
     applyScale();
     if (window.svgFeedback) window.svgFeedback.afterRender();
   }

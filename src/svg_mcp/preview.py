@@ -31,6 +31,8 @@ import contextlib
 import functools
 import json
 import queue
+import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -139,9 +141,9 @@ class PreviewServer:
                 handler = _make_handler(self)
                 want = _DEFAULT_PORT if port is None else port
                 try:
-                    httpd = ThreadingHTTPServer((host, want), handler)
+                    httpd = _PreviewHTTPServer((host, want), handler)
                 except OSError:
-                    httpd = ThreadingHTTPServer((host, 0), handler)  # port in use -> ephemeral
+                    httpd = _PreviewHTTPServer((host, 0), handler)  # port in use -> ephemeral
                 httpd.daemon_threads = True
                 # Don't join in-flight (daemon) request threads on close — SSE handlers block on
                 # ``queue.get`` and would otherwise wedge ``server_close``.
@@ -316,6 +318,10 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         preview = owner
         protocol_version = "HTTP/1.1"
+        #: Socket timeout (socketserver applies it per connection): a body that never
+        #: arrives, or an idle keep-alive connection, frees its thread instead of pinning it.
+        #: The SSE stream waits on its own queue, not the socket, so it is unaffected.
+        timeout = 30
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002  # silence stderr access logs; mirror the base signature
             pass
@@ -584,6 +590,19 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
             self.wfile.flush()
 
     return Handler
+
+
+class _PreviewHTTPServer(ThreadingHTTPServer):
+    """The preview's server: socketserver prints a traceback for every client that hangs up
+    or times out, which is routine for a page that reloads, so only anything else is
+    reported."""
+
+    def handle_error(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
+    ) -> None:
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 class _suppress_broken_pipe:

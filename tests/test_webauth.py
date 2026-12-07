@@ -23,7 +23,7 @@ import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 
-from svg_mcp import config, preview, webauth, webgate
+from svg_mcp import config, feedback, preview, webauth, webgate
 from svg_mcp.config import Settings, WebAuthConfig
 
 #: The REAL interface-address function, captured before the autouse fixture mocks it
@@ -349,6 +349,32 @@ class TestLogin:
         # Nor does a session token pass as a ticket.
         status, _, _ = site.get(f"/{TOKEN}/?t={signer.session(1)}", **HTML)
         assert status == 303
+
+    def test_a_ticket_cookie_opens_only_its_own_preview(
+        self, site: _Preview, signer: webauth.Signer
+    ) -> None:
+        """A cookie minted by a ticket is bound to that preview's token: another session's
+        page, data and feedback (read or send) send it to the login page instead."""
+        _gate_on(signer, exempt_local=False)
+        other = "tok-b00000001"
+        site.server.publish(
+            other, sources={"doc1": SVG}, index_json=json.dumps({"documents": [{"id": "doc1"}]})
+        )
+        bound = {"Cookie": f"{webauth.COOKIE}={signer.session(1, subject=TOKEN)}"}
+        assert site.request("GET", f"/{TOKEN}/doc1/svg", headers=bound)[0] == 200
+        for path in (f"/{other}/doc1/svg", f"/{other}/doc1/feedback", f"/{other}/"):
+            status, headers, _ = site.request("GET", path, headers=bound)
+            assert status == 303 and headers["location"].startswith("/auth/login"), path
+        send = {
+            **bound,
+            "Content-Type": "application/json",
+            "X-Svg-Mcp-Csrf": feedback.csrf_token(other),
+        }
+        status, _, _ = site.request("POST", f"/{other}/doc1/feedback", headers=send)
+        assert status == 303
+        # The login page's own cookie (no subject) still opens every preview.
+        unbound = {"Cookie": f"{webauth.COOKIE}={signer.session(1)}"}
+        assert site.request("GET", f"/{other}/doc1/svg", headers=unbound)[0] == 200
 
     def test_this_machine_is_exempt(self, site: _Preview, signer: webauth.Signer) -> None:
         # Combiner trust model: a loopback peer IS this machine (whether a direct

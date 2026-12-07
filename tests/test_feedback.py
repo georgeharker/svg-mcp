@@ -599,3 +599,58 @@ class TestResource:
                     await client.read_resource("svg://000000000000/doc1/feedback")
 
         asyncio.run(scenario())
+
+
+class TestHardening:
+    def test_a_long_review_is_trimmed_to_its_history_cap(
+        self, _fresh: FeedbackStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(feedback, "MAX_HISTORY", 5)
+        for i in range(8):
+            _fresh.submit(TOKEN, "doc1", [_mark()], "", now=float(i * 10))
+            _fresh.take(TOKEN, "doc1", lambda _d: SVG)
+            _fresh.reply(TOKEN, "doc1", f"reply {i}", now=float(i * 10 + 1))
+        state = _fresh.page_state(TOKEN, "doc1")
+        conversation = state["conversation"]
+        assert isinstance(conversation, list)
+        assert len(conversation) <= 5
+        assert conversation[-1]["text"] == "reply 7"  # the newest are kept
+
+    def test_unsettled_batches_are_never_trimmed(
+        self, _fresh: FeedbackStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(feedback, "MAX_HISTORY", 3)
+        for i in range(6):
+            _fresh.submit(TOKEN, "doc1", [_mark()], "", now=float(i * 10))
+        assert _fresh.pending(TOKEN, "doc1") == 6  # none taken, so none dropped
+
+    def test_the_first_publish_after_a_take_is_a_baseline_not_a_change(
+        self, _fresh: FeedbackStore
+    ) -> None:
+        batch = _fresh.submit(TOKEN, "doc1", [_mark()], "")
+        _fresh.take(TOKEN, "doc1", lambda _d: None)  # never published yet
+        _fresh.note_publish(TOKEN, {"doc1": SVG})
+        assert _receipt(batch) == "seen"
+        _fresh.note_publish(TOKEN, {"doc1": SVG.replace("r1", "r2")})
+        assert _receipt(batch) == "working"
+
+    def test_a_body_that_never_arrives_frees_its_thread(
+        self, site: _Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A Content-Length the client never sends used to pin the handler thread forever;
+        the per-connection socket timeout now closes it."""
+        httpd = site.server._httpd
+        assert httpd is not None
+        monkeypatch.setattr(httpd.RequestHandlerClass, "timeout", 1)
+        conn = http.client.HTTPConnection("127.0.0.1", site.port, timeout=10)
+        try:
+            conn.putrequest("POST", f"/{TOKEN}/doc1/feedback")
+            for name, value in site.headers(**{"Content-Length": "500"}).items():
+                conn.putheader(name, value)
+            conn.endheaders(b"{")  # 1 byte of a promised 500
+            response = conn.getresponse()  # returns once the server gives up on the body
+            assert response.status >= 400
+        except (ConnectionResetError, http.client.RemoteDisconnected):
+            pass  # the server closed the connection: the thread is free either way
+        finally:
+            conn.close()

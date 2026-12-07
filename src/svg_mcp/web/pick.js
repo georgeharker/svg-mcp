@@ -16,7 +16,7 @@
     'data-legend', 'data-callout', 'data-callout-card', 'data-table',
   ];
   const OWNER_SEL = OWNER_ATTRS.map((a) => '[' + a + ']').join(',');
-  const TOL_PX = 8;     // click tolerance for strokes, in screen pixels
+  const TOL_PX = 8;     // widened stroke width in screen pixels: ±4px of tolerance
   const SAMPLE_PX = 3;  // spacing of path samples for drags, in screen pixels
   const GEOMETRY = 'path,line,polyline,polygon,rect,circle,ellipse';
 
@@ -30,6 +30,14 @@
       return null;
     }
     root.querySelectorAll('script, foreignObject').forEach((n) => n.remove());
+    // SMIL that rewrites a link (animate/set on href) is the known route to a javascript:
+    // URL that the attribute check below would never see.
+    root.querySelectorAll('animate, set, animateTransform, animateMotion').forEach((n) => {
+      const target = (n.getAttribute('attributeName') || '').toLowerCase();
+      if (target === 'href' || target === 'xlink:href') n.remove();
+    });
+    // A drawing's own CSS applies only inside the drawing (see scopeCss).
+    root.querySelectorAll('style').forEach((n) => { n.textContent = scopeCss(n.textContent || ''); });
     for (const el of [root, ...root.querySelectorAll('*')]) {
       for (const attr of [...el.attributes]) {
         const name = attr.name.toLowerCase();
@@ -41,6 +49,27 @@
       }
     }
     return document.importNode(root, true);
+  }
+
+  // Inline SVG <style> is not scoped: it would style the whole page, so a drawing (an
+  // imported file, say) could hide or move the Feedback panel and the receipts. Each sheet
+  // becomes one nested block under .svgmcp-scope (CSS nesting), the class of the wrapper
+  // every parsed drawing is shown in, so its rules reach only that drawing. @import and
+  // external url()s are dropped (no fetches from the preview's origin); :root means the
+  // wrapper. svg-mcp's own themes are plain class rules, which nest unchanged.
+  function scopeCss(css) {
+    const safe = css
+      .replace(/@import[^;]*;?/gi, '')
+      .replace(/url\(\s*(['"]?)(?!\s*#)[^)]*\)/gi, 'none')
+      .replace(/:root\b/g, '&');
+    return '.svgmcp-scope {\n' + safe + '\n}';
+  }
+  // A parsed drawing inside its scope wrapper, ready to show.
+  function scoped(svg) {
+    const box = document.createElement('div');
+    box.className = 'svgmcp-scope';
+    box.appendChild(svg);
+    return box;
   }
 
   // The owning facade of an element in a picking layer, with a finer part where there is
@@ -116,20 +145,33 @@
   }
 
   // Build (or rebuild) the picking layers over the stage's current content, sized to it.
+  // Content that is never drawn by itself, only referenced (url(#…), href): it keeps its
+  // ids in the layers, so a clip-path or mask still resolves in PNG mode, where nothing
+  // else on the page has those ids. It is never a pick target.
+  const REFERENCED = 'defs, clipPath, mask, marker, pattern, linearGradient, radialGradient, '
+    + 'filter, symbol';
+
+  function clearLayers(stage) {
+    stage.querySelectorAll('.pick-box, .pick-hl').forEach((n) => n.remove());
+  }
+
   function layers(stage, text, width, height) {
-    stage.querySelectorAll('.pick-layer').forEach((n) => n.remove());
+    clearLayers(stage);
     const make = (cls) => {
       const svg = parse(text);
       if (!svg) return null;
       svg.removeAttribute('id');
       svg.querySelectorAll('[id]').forEach((n) => {
+        if (n.closest(REFERENCED)) return;
         n.setAttribute('data-src', n.id);
         n.removeAttribute('id');
       });
       svg.setAttribute('class', 'pick-layer ' + cls);
       svg.setAttribute('width', width);
       svg.setAttribute('height', height);
-      stage.appendChild(svg);
+      const box = scoped(svg);
+      box.classList.add('pick-box');
+      stage.appendChild(box);
       return svg;
     };
     const exact = make('pick-exact');
@@ -267,5 +309,5 @@
     return g;
   }
 
-  window.svgPick = { parse, layers, pickAt, pickRect, toDoc, fromDoc, find, outline, ownerOf };
+  window.svgPick = { parse, scoped, layers, clearLayers, pickAt, pickRect, toDoc, fromDoc, find, outline, ownerOf };
 })();
