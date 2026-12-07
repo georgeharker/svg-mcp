@@ -5,6 +5,49 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-07
+
+Changes since 0.12.1. The `0.13.0-dev.*` entries below record the dev series in detail.
+
+### Added
+- **Feedback mode in the live preview.** Press Feedback (or F) and mark the drawing: hover
+  outlines what's under the pointer, a click picks it (a diagram or chart object, otherwise
+  the shape itself, by its name; Alt-click cycles through what's stacked there and steps up
+  through named groups), and a drag picks everything the rectangle touches. Picking uses the
+  real shapes, not their bounding boxes. Comment on each mark; marks wait in a collapsible
+  panel on the right, survive a reload, and can be copied as a prompt instead. **Send** or
+  **Send & End**; each send shows Sent, Seen, Working and Done as the model reads it, edits and
+  replies, and the replies appear in the panel. A banner says when the model is waiting.
+- `get_feedback`, `wait_for_feedback`, `reply_feedback` and `end_feedback`: the model's side of
+  the review loop. `wait_for_feedback` blocks until the person sends (or returns
+  `status: "waiting"` after `timeout_s`; nothing is lost), and every result carries counts,
+  the ids no longer in the document, and the next calls to make. Comments are framed as text
+  from the page, not instructions.
+- The `svg://<token>/<document>/feedback` resource lists what has been sent and not yet taken,
+  without taking it, and is announced as updated on every send, delivery and end.
+  `start_preview` returns its URI as `feedback`.
+
+### Security
+- Sending feedback needs the web login when the preview is reachable from other machines
+  (with login off, only this machine can send), must come from the preview page itself (same
+  origin, a per-page token, JSON), and is size- and rate-limited.
+- A browser signed in through a preview link's ticket is admitted to that preview only. Its
+  cookie used to open every preview on the server, because the scope check was skipped.
+- The preview shows a drawing without running it: the SVG view is parsed and stripped of
+  scripts, `foreignObject`, event handlers, `javascript:` links and `href` animations, and the
+  drawing's own CSS is confined to the drawing, so an imported file can't restyle the page.
+
+### Changed
+- The server reports its own version (the startup banner and `serverInfo` showed fastmcp's).
+- The preview page lives in `src/svg_mcp/web/` (HTML and two scripts) instead of a Python
+  string; it is still served as one self-contained page.
+
+### Fixed
+- Text with a font that has no Unicode character map no longer crashes text layout: its
+  characters fall back to the font's missing-glyph shape.
+- A request to the preview whose body never arrives no longer ties up a server thread, and
+  routine client disconnects no longer print tracebacks.
+
 ## [0.13.0-dev.1] - 2026-12-07
 
 ### Fixed
@@ -393,6 +436,7 @@ Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in 
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.13.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0
 [0.13.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.13.0-dev.0...v0.13.0-dev.1
 [0.13.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0-dev.0
 [0.12.1]: https://github.com/georgeharker/svg-mcp/compare/v0.12.0...v0.12.1
