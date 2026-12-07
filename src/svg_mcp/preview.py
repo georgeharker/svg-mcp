@@ -34,7 +34,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, urlsplit
 
-from . import webauth, webgate
+from . import feedback, webauth, webgate
 from .authpages import Reply
 from .render import SUPPORTED_FORMATS, export_bytes, rsvg_available
 
@@ -67,7 +67,8 @@ class _Bucket:
         self.sources: dict[str, str] = {}
         self.index_json = _EMPTY_INDEX
         self.backdrop = "checker"  # page backdrop: "checker" | "white" | "black" | any CSS color
-        self.clients: set[queue.Queue[int]] = set()
+        #: Each watching page's stream: ("change", generation) or ("feedback", 0).
+        self.clients: set[queue.Queue[tuple[str, int]]] = set()
 
 
 class PreviewServer:
@@ -179,6 +180,12 @@ class PreviewServer:
         base = f"{self._base()}{token}/"
         return f"{base}{document_id}/" if document_id else base
 
+    def public_netloc(self) -> str | None:
+        """``preview_public_url``'s host[:port], for the same-origin check; None without one."""
+        if self._public_origin is None:
+            return None
+        return urlsplit(self._public_origin).netloc.lower()
+
     def _base(self) -> str:
         if self._public_origin is not None:
             return f"{self._public_origin}{self.prefix}/"
@@ -213,9 +220,22 @@ class PreviewServer:
             bucket.gen += 1
             gen = bucket.gen
             clients = list(bucket.clients)
+        feedback.store.note_publish(token, sources)  # seen batches -> "working"
+        self._push(clients, ("change", gen))
+
+    def nudge_feedback(self, token: str) -> None:
+        """Tell a session's pages to re-read their feedback (a send, a reply, a wait
+        starting or stopping, a receipt moving)."""
+        with self._lock:
+            bucket = self._buckets.get(token)
+            clients = list(bucket.clients) if bucket is not None else []
+        self._push(clients, ("feedback", 0))
+
+    @staticmethod
+    def _push(clients: list[queue.Queue[tuple[str, int]]], event: tuple[str, int]) -> None:
         for q in clients:
             with contextlib.suppress(queue.Full):
-                q.put_nowait(gen)
+                q.put_nowait(event)
 
     # -- handler-side reads (scoped to a token) -----------------------------
 
@@ -253,17 +273,15 @@ class PreviewServer:
             bucket.gen += 1
             gen = bucket.gen
             clients = list(bucket.clients)
-        for q in clients:
-            with contextlib.suppress(queue.Full):
-                q.put_nowait(gen)
+        self._push(clients, ("change", gen))
 
-    def subscribe(self, token: str) -> queue.Queue[int]:
-        q: queue.Queue[int] = queue.Queue(maxsize=8)
+    def subscribe(self, token: str) -> queue.Queue[tuple[str, int]]:
+        q: queue.Queue[tuple[str, int]] = queue.Queue(maxsize=8)
         with self._lock:
             self._bucket(token).clients.add(q)
         return q
 
-    def unsubscribe(self, token: str, q: queue.Queue[int]) -> None:
+    def unsubscribe(self, token: str, q: queue.Queue[tuple[str, int]]) -> None:
         with self._lock:
             bucket = self._buckets.get(token)
             if bucket is None:
@@ -284,12 +302,12 @@ class PreviewServer:
             bucket = self._buckets.pop(token, None)
             clients = list(bucket.clients) if bucket is not None else []
             gen = bucket.gen + 1 if bucket is not None else 0
-        for q in clients:
-            with contextlib.suppress(queue.Full):
-                q.put_nowait(gen)
+        feedback.store.forget(token)
+        self._push(clients, ("change", gen))
 
 
 server = PreviewServer()
+feedback.store.on_change = server.nudge_feedback
 
 
 def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
@@ -397,9 +415,75 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
         # -- routing ------------------------------------------------------
 
         def do_POST(self) -> None:  # noqa: N802 (stdlib naming)
-            if not self._auth_route(self._gate_request()):
-                self.close_connection = True  # the unread body would desync keep-alive
-                self._status(405, "method not allowed")
+            request = self._gate_request()
+            if self._auth_route(request):
+                return
+            parts = [p for p in request.path.split("/") if p]
+            if len(parts) == 3 and parts[2] == "feedback":
+                self._feedback_post(request, parts[0], parts[1])
+                return
+            self.close_connection = True  # the unread body would desync keep-alive
+            self._status(405, "method not allowed")
+
+        # -- preview feedback ---------------------------------------------
+
+        def _feedback_refusal(
+            self, request: webgate.GateRequest, token: str
+        ) -> tuple[int, str] | None:
+            """Why a feedback post must be refused, or None. A post puts text in front of the
+            model, so it is held to more than the read routes: from another machine it needs
+            the web login (with login off, only this machine may send), and it must come from
+            the preview page itself (same origin, JSON, the page's own token)."""
+            if not webgate.enabled() and not webgate.from_this_machine(request):
+                return 403, (
+                    "sending feedback from another machine needs the preview's web login; "
+                    "send it from this machine, or turn web_auth on"
+                )
+            site = request.header("sec-fetch-site")
+            if site and site != "same-origin":
+                return 403, "feedback must come from the preview page itself"
+            origin = request.header("origin")
+            if origin:
+                netloc = urlsplit(origin).netloc.lower()
+                allowed = {request.header("host").strip().lower(), self.preview.public_netloc()}
+                if netloc not in allowed:
+                    return 403, "feedback must come from the preview page itself"
+            if not request.header("content-type").lower().startswith("application/json"):
+                return 415, "feedback is sent as JSON"
+            if not feedback.csrf_ok(token, request.header("x-svg-mcp-csrf")):
+                return 403, "this page's feedback token is missing or stale; reload the page"
+            return None
+
+        def _feedback_post(self, request: webgate.GateRequest, token: str, doc: str) -> None:
+            self.close_connection = True  # every refusal leaves the body unread
+            refused = webgate.check(request)
+            if refused is not None:
+                return self._reply(refused)
+            if not self.preview.known(token) or self.preview.resolve(token, doc) is None:
+                return self._not_found()
+            refusal = self._feedback_refusal(request, token)
+            if refusal is not None:
+                return self._status(*refusal)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= feedback.MAX_BODY_BYTES:
+                return self._status(413, "the send is empty or too large")
+            try:
+                body = json.loads(self.rfile.read(length))
+            except ValueError:
+                return self._status(400, "the body is not valid JSON")
+            self.close_connection = False  # the body was read in full
+            try:
+                marks, message, ends = feedback.parse_send(body)
+                batch = feedback.store.submit(token, doc, marks, message, ends_review=ends)
+            except feedback.FeedbackRefused as exc:
+                return self._status(exc.status, str(exc))
+            self._text(
+                json.dumps({"batch": batch.id, "marks": len(batch.marks), "ends_review": ends}),
+                "application/json",
+            )
 
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
             request = self._gate_request()
@@ -448,6 +532,9 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
                     return self._not_found()
                 if leaf == "svg":
                     return self._bytes(source.encode("utf-8"), _MIME["svg"])
+                if leaf == "feedback":
+                    state = feedback.store.page_state(token, doc_id)
+                    return self._text(json.dumps(state), "application/json")
                 if leaf == "render":
                     return self._export(source, "png")
                 if leaf.startswith("export."):
@@ -473,24 +560,25 @@ def _make_handler(owner: PreviewServer) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             q = self.preview.subscribe(token)
             try:
-                self._sse_send(self.preview.state(token)[0])  # prime with current generation
+                self._sse_send(("change", self.preview.state(token)[0]))  # prime: current gen
                 while True:
                     try:
-                        gen = q.get(timeout=15)
+                        event = q.get(timeout=15)
                     except queue.Empty:
                         if not self.preview.known(token):
                             return  # the session ended: drop the orphaned stream
                         self.wfile.write(b": ping\n\n")
                         self.wfile.flush()
                         continue
-                    self._sse_send(gen)
+                    self._sse_send(event)
             except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
                 pass
             finally:
                 self.preview.unsubscribe(token, q)
 
-        def _sse_send(self, gen: int) -> None:
-            self.wfile.write(f"event: change\ndata: {gen}\n\n".encode())
+        def _sse_send(self, event: tuple[str, int]) -> None:
+            name, value = event
+            self.wfile.write(f"event: {name}\ndata: {value}\n\n".encode())
             self.wfile.flush()
 
     return Handler

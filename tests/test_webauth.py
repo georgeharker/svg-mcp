@@ -754,7 +754,7 @@ class TestPreviewHygiene:
         q = srv.subscribe("tok")
         srv.forget("tok")
         assert srv.resolve("tok", "doc1") is None
-        assert q.get_nowait() == 2  # one past the last generation
+        assert q.get_nowait() == ("change", 2)  # one past the last generation
 
     def test_delete_document_prunes_the_snapshot(self) -> None:
         srv = preview.PreviewServer()
