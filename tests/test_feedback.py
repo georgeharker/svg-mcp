@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from fastmcp import Client
+from mcp.server.subscriptions import ResourceUpdated
 
 from svg_mcp import feedback, preview, webauth, webgate
 from svg_mcp.config import WebAuthConfig
@@ -524,3 +525,77 @@ class TestPage:
         assert "innerHTML =" not in page and ".innerHTML=" not in page
         assert "svgPick.parse(svg)" in page
         assert "querySelectorAll('script, foreignObject')" in page
+
+
+class TestResource:
+    def test_the_resource_lists_what_is_queued_without_taking_it(
+        self, mcp_server: Any, _fresh: FeedbackStore
+    ) -> None:
+        async def scenario() -> None:
+            async with Client(mcp_server) as client:
+                sid, did = await _setup(client, preview_on=False)
+                started = await client.call_tool(
+                    "start_preview", {"session_id": sid, "document_id": did, "port": 0}
+                )
+                uri = started.data["feedback"]
+                assert uri == f"svg://{_token_for(sid)}/{did}/feedback"
+                _fresh.submit(_token_for(sid), did, [_mark()], "and the title")
+                for _ in range(2):  # reading twice: still queued both times
+                    contents = await client.read_resource(uri)
+                    view = json.loads(getattr(contents[0], "text", ""))
+                    assert view["counts"] == {"queued_batches": 1, "queued_marks": 1}
+                    assert view["queued"][0]["message"] == "and the title"
+                    assert "get_feedback" in view["next_step"][0]
+                got = (await client.call_tool("get_feedback", {"session_id": sid})).data
+                assert got["counts"]["marks"] == 1
+                after = json.loads(getattr((await client.read_resource(uri))[0], "text", ""))
+                assert after["counts"]["queued_batches"] == 0
+
+        asyncio.run(scenario())
+
+    def test_a_send_from_the_preview_thread_is_announced_on_the_listen_bus(
+        self, mcp_server: Any, _fresh: FeedbackStore
+    ) -> None:
+        from svg_mcp import server
+
+        _fresh.on_queue = server._announce_feedback
+        heard: list[str] = []
+
+        def listener(event: object) -> None:
+            if isinstance(event, ResourceUpdated):
+                heard.append(str(event.uri))
+
+        unsubscribe = server._LISTEN_BUS.subscribe(listener)
+
+        async def scenario() -> None:
+            try:
+                async with Client(mcp_server) as client:
+                    sid, did = await _setup(client)
+                    uri = f"svg://{_token_for(sid)}/{did}/feedback"
+                    # The preview's HTTP handlers run on their own threads.
+                    await asyncio.to_thread(_fresh.submit, _token_for(sid), did, [_mark()], "")
+                    for _ in range(50):
+                        if uri in heard:
+                            break
+                        await asyncio.sleep(0.02)
+                    assert uri in heard
+                    heard.clear()
+                    await client.call_tool("get_feedback", {"session_id": sid})
+                    for _ in range(50):
+                        if uri in heard:
+                            break
+                        await asyncio.sleep(0.02)
+                    assert uri in heard  # the delivery changed the queue too
+            finally:
+                unsubscribe()
+
+        asyncio.run(scenario())
+
+    def test_an_unknown_token_reads_like_any_missing_resource(self, mcp_server: Any) -> None:
+        async def scenario() -> None:
+            async with Client(mcp_server) as client:
+                await _setup(client)
+                with pytest.raises(Exception, match="no such resource"):
+                    await client.read_resource("svg://000000000000/doc1/feedback")
+
+        asyncio.run(scenario())

@@ -132,6 +132,10 @@ class FeedbackStore:
         self._sends: dict[str, list[float]] = {}
         #: Called (outside the lock) with a token whenever its pages should re-read feedback.
         self.on_change: Callable[[str], None] | None = None
+        #: Called (outside the lock) with (token, document) when what the feedback resource
+        #: shows changes: a send, a delivery, a review ending or reopening. Not for presence
+        #: or receipts, which would only spam the resource's subscribers.
+        self.on_queue: Callable[[str, str], None] | None = None
 
     def _review(self, token: str, doc: str) -> _Review:  # caller holds the lock
         key = (token, doc)
@@ -145,6 +149,12 @@ class FeedbackStore:
         hook = self.on_change
         if hook is not None:
             hook(token)
+
+    def _queued(self, token: str, docs: set[str]) -> None:
+        hook = self.on_queue
+        if hook is not None:
+            for doc in sorted(docs):
+                hook(token, doc)
 
     # -- the page's side ------------------------------------------------
 
@@ -179,6 +189,7 @@ class FeedbackStore:
             if ends_review:
                 review.ended_by = "user"
         self._changed(token)
+        self._queued(token, {doc})
         return batch
 
     def page_state(self, token: str, doc: str) -> dict[str, object]:
@@ -237,7 +248,17 @@ class FeedbackStore:
                         out.append((did, batch))
         if out:
             self._changed(token)
+            self._queued(token, {did for did, _ in out})
         return out
+
+    def peek(self, token: str, doc: str) -> tuple[list[Batch], Literal["user", "model"] | None]:
+        """The batches queued for a document and who ended its review, WITHOUT taking them
+        (the feedback resource reads this; only get/wait_for_feedback deliver)."""
+        with self._lock:
+            review = self._reviews.get((token, doc))
+            if review is None:
+                return [], None
+            return [b for b in review.batches if b.receipt == "queued"], review.ended_by
 
     def pending(self, token: str, doc: str | None) -> int:
         """How many batches are queued and not yet taken."""
@@ -290,6 +311,7 @@ class FeedbackStore:
                 return False
             review.ended_by = "model"
         self._changed(token)
+        self._queued(token, {doc})
         return True
 
     def reopen(self, token: str, doc: str) -> None:
@@ -299,6 +321,7 @@ class FeedbackStore:
             review = self._review(token, doc)
             review.ended_by = None
         self._changed(token)
+        self._queued(token, {doc})
 
     # -- the preview's side ---------------------------------------------
 

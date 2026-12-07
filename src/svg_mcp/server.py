@@ -369,6 +369,7 @@ def _session_bound(fn: Callable[..., object]) -> Callable[..., Awaitable[object]
                 "no session_id: call create_session once, then pass its id as the "
                 "session_id argument on every svg-mcp call"
             )
+        _LoopRef.remember()
         token = _CURRENT_MINTED_SESSION.set(session_id)
         touched_token = _TOUCHED.set([])
         try:
@@ -6585,7 +6586,9 @@ def start_preview(*, document_id: str, port: int | None = None) -> dict[str, str
 
     The page has a Feedback mode: the person marks objects, comments and sends. When you
     want their review, say so ("press Feedback, mark what to change, Send") and call
-    ``wait_for_feedback``; ``get_feedback`` reads what was sent without waiting.
+    ``wait_for_feedback``; ``get_feedback`` reads what was sent without waiting. The
+    returned ``feedback`` URI is a resource listing what is queued; it is announced as
+    updated on every send.
     """
     _doc(document_id)  # a typo'd id fails here, not as a blank page
     from .config import get_settings  # noqa: PLC0415 — settings are read lazily, as in main()
@@ -6600,7 +6603,13 @@ def start_preview(*, document_id: str, port: int | None = None) -> dict[str, str
     index = _webgate.with_ticket(_preview.server.url_for(token), token)
     with contextlib.suppress(Exception):
         _publish_preview()  # prime so the page isn't blank on first open
-    return {"url": url, "index": index, "port": bound, "running": True}
+    return {
+        "url": url,
+        "index": index,
+        "port": bound,
+        "running": True,
+        "feedback": _feedback_uri(token, document_id),
+    }
 
 
 @tool
@@ -6623,6 +6632,44 @@ def set_preview_backdrop(*, backdrop: str) -> dict[str, str]:
 
 
 # --- preview feedback ------------------------------------------------------
+
+
+class _LoopRef:
+    """The server's event loop, captured from requests. A send from the preview arrives on
+    an HTTP thread, and its notification must be published on this loop: the listen bus
+    feeds async streams that only the loop's own thread may touch."""
+
+    current: asyncio.AbstractEventLoop | None = None
+    tasks: set[asyncio.Task[None]] = set()  # publishes in flight, kept from collection
+
+    @classmethod
+    def remember(cls) -> None:
+        with contextlib.suppress(RuntimeError):
+            cls.current = asyncio.get_running_loop()
+
+
+def _feedback_uri(token: str, document_id: str) -> str:
+    return f"svg://{token}/{document_id}/feedback"
+
+
+def _announce_feedback(token: str, document_id: str) -> None:
+    """Tell every listen stream that a document's feedback queue changed (a send, a
+    delivery, an end). Safe from any thread; a no-op before the first request."""
+    loop = _LoopRef.current
+    if loop is None or loop.is_closed():
+        return
+    event = ResourceUpdated(uri=_feedback_uri(token, document_id))
+
+    def publish() -> None:
+        task = loop.create_task(_LISTEN_BUS.publish(event))
+        _LoopRef.tasks.add(task)
+        task.add_done_callback(_LoopRef.tasks.discard)
+
+    with contextlib.suppress(RuntimeError):  # the loop closed between the check and now
+        loop.call_soon_threadsafe(publish)
+
+
+_feedback.store.on_queue = _announce_feedback
 # A person marks the live preview (Feedback mode), comments, and sends; the model reads that
 # here, applies it, replies and waits again — lavish-axi's review loop over MCP. The page and
 # its security live in svg_mcp.preview, the queue and receipts in svg_mcp.feedback.
@@ -6998,6 +7045,7 @@ async def _store_for_token(token: str) -> DocumentStore:
     session id) names the session. The session must still be live, and a session owned by
     its minting connection only reads from that connection.
     """
+    _LoopRef.remember()
     if token == "default" and not _in_request():
         return _DEFAULT_STORE  # direct/programmatic use outside a request
     session_id = _TOKEN_SESSIONS.get(token)
@@ -7049,6 +7097,41 @@ async def document_render_resource(token: str, document_id: str) -> bytes:
     """A rendered PNG preview of a document."""
     svg = _export_svg(await _resource_document(token, document_id))
     return get_renderer().render(RenderRequest(svg=svg)).png
+
+
+@mcp.resource("svg://{token}/{document_id}/feedback", mime_type="application/json")
+async def document_feedback_resource(token: str, document_id: str) -> dict[str, object]:
+    """What the person sent from the live preview's Feedback mode that the model has not
+    taken yet. Reading it takes nothing: ``get_feedback`` / ``wait_for_feedback`` deliver.
+    Announced as updated (subscriptions/listen) on every send, delivery and end."""
+    await _resource_document(token, document_id)  # the same checks and the same refusal
+    batches, ended_by = _feedback.store.peek(token, document_id)
+    marks = sum(len(b.marks) for b in batches)
+    take = f'get_feedback(session_id="<session_id>", document_id="{document_id}")'
+    return {
+        "document_id": document_id,
+        "counts": {"queued_batches": len(batches), "queued_marks": marks},
+        "ended_by": ended_by,
+        "framing": _FEEDBACK_FRAMING,
+        "queued": [
+            {
+                "batch": b.id,
+                "marks": [
+                    {"n": m.n, "comment": m.comment, "items": m.items, "region": m.region}
+                    for m in b.marks
+                ],
+                **({"message": b.message} if b.message.strip() else {}),
+                **({"ends_review": True} if b.ends_review else {}),
+            }
+            for b in batches
+        ],
+        "next_step": [
+            f"To take these (they then show as Seen in the page): {take}."
+            if batches
+            else "Nothing is queued. To wait for the person to send: "
+            f'wait_for_feedback(session_id="<session_id>", document_id="{document_id}").'
+        ],
+    }
 
 
 @mcp.resource(_widget.WIDGET_URI, app=AppConfig())

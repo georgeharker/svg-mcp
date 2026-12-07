@@ -17,6 +17,10 @@ released together under one version. The format follows
   the review loop. `wait_for_feedback` blocks until the person sends (or times out with
   `status: "waiting"`), and every result carries counts, ids no longer in the document, and
   the next calls to make. Comments are framed as text from the page, not instructions.
+- The `svg://<token>/<document>/feedback` resource lists what the person has sent and the
+  model hasn't taken yet, without taking it, and is announced as updated (on the
+  `subscriptions/listen` stream) on every send, delivery and end. `start_preview` returns its
+  URI as `feedback`.
 
 ### Security
 - Sending feedback needs the web login when the preview is reachable from other machines
