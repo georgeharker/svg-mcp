@@ -5,6 +5,21 @@ released together under one version. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] - 2026-12-10
+
+### Fixed
+- Feedback mode: text in the browser now uses the fonts resvg used for the PNG, so highlights
+  and picking land on the letters you see. Generic families map to resvg's defaults
+  (`sans-serif` → Arial, `serif` → Times New Roman, `monospace` → Courier New, …) and names
+  resvg doesn't know (`system-ui` and friends) fall through as resvg does. Text with no font
+  or size uses resvg's defaults (Times New Roman, 12) instead of the page's font, which also
+  makes the SVG view match the PNG.
+- Feedback mode: highlights on theme-styled text (titles, subtitles, callout text, table
+  text) kept the page's font and baseline and drew small and off the letters; they now keep
+  the text's own layout.
+- Stars and polygons are built through a typed helper over inkex's own star path, so the type
+  checker no longer flags a fractional `rounded`; the output is unchanged.
+
 ## [0.13.0] - 2026-12-07
 
 Changes since 0.12.1. The `0.13.0-dev.*` entries below record the dev series in detail.
@@ -436,6 +451,7 @@ Changes since 0.11.2. The `0.12.0-dev.*` entries below record the dev series in 
 ### Fixed
 - Exports no longer try to fsync a directory on Windows.
 
+[0.13.1]: https://github.com/georgeharker/svg-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0
 [0.13.0-dev.1]: https://github.com/georgeharker/svg-mcp/compare/v0.13.0-dev.0...v0.13.0-dev.1
 [0.13.0-dev.0]: https://github.com/georgeharker/svg-mcp/compare/v0.12.1...v0.13.0-dev.0
