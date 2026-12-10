@@ -93,6 +93,47 @@ def add_arc(
     )
 
 
+def _star(
+    center: tuple[float, float],
+    radii: tuple[float, float],
+    *,
+    sides: int,
+    rounded: float,
+    flatsided: bool,
+) -> inkex.PathElement:
+    """A parametric sodipodi star or polygon, as ``inkex.PathElement.star`` builds it.
+
+    The same attributes and the same path, from inkex's own ``_starpath``. star() itself is
+    unannotated, so a checker takes ``rounded``'s type from its default (0, an int), though
+    inkex converts it with float() and a fraction is what Inkscape stores; _starpath is typed
+    ``rounded: float``. It is private to inkex, so tests compare this with star() for several
+    stars: an inkex change that breaks the match fails them.
+    """
+    args = (0, 0)  # star()'s default angles, stored as it stores them ("0")
+    elem = inkex.PathElement()
+    elem.set("sodipodi:cx", center[0])
+    elem.set("sodipodi:cy", center[1])
+    elem.set("sodipodi:r1", radii[0])
+    elem.set("sodipodi:r2", radii[1])
+    elem.set("sodipodi:arg1", args[0])
+    elem.set("sodipodi:arg2", args[1])
+    elem.set("sodipodi:sides", max(sides, 3) if flatsided else max(sides, 2))
+    elem.set("inkscape:rounded", rounded)
+    elem.set("inkscape:flatsided", str(flatsided).lower())
+    elem.set("sodipodi:type", "star")
+    path = inkex.PathElement._starpath(
+        (float(center[0]), float(center[1])),
+        int(sides),
+        (float(radii[0]), float(radii[1])),
+        args,
+        float(rounded),
+        flatsided,
+    )
+    if path is not None:
+        elem.path = path
+    return elem
+
+
 def add_star(
     doc: Document,
     *,
@@ -112,7 +153,7 @@ def add_star(
     themed: bool = True,
 ) -> NodeRef:
     """Add a star/regular-polygon as a path (``flatsided=True`` → polygon, ignores inner_radius)."""
-    element = inkex.PathElement.star(
+    element = _star(
         (cx, cy), (outer_radius, inner_radius), sides=sides, rounded=rounded, flatsided=flatsided
     )
     return _place_and_style(
@@ -176,7 +217,7 @@ def edit_star(
             f"{target!r} is a parametric star but is missing inkscape:flatsided; "
             "edit it as a plain path with edit_path"
         )
-    fresh = inkex.PathElement.star(
+    fresh = _star(
         (
             cx if cx is not None else cur["sodipodi:cx"],
             cy if cy is not None else cur["sodipodi:cy"],
