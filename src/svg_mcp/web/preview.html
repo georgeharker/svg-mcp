@@ -57,7 +57,12 @@
   #workspace { flex: 1; display: flex; min-height: 0; }
   #workspace main { min-width: 0; }
   #stage { position: relative; }
-  .svgmcp-scope { display: block; }
+  /* A drawing inherits resvg's defaults, not the page's font: text that names no font or
+     size is drawn in Times New Roman at 12 in the PNG (resvg --help). pick.js retags the
+     families resvg resolves differently. */
+  .svgmcp-scope { display: block; font-family: "Times New Roman"; font-size: 12px;
+                  font-weight: normal; font-style: normal; letter-spacing: normal;
+                  word-spacing: normal; line-height: normal; }
   .pick-box { position: absolute; left: 0; top: 0; }
   .pick-layer { display: block; overflow: visible; }
   .pick-hl { position: absolute; left: 0; top: 0; }
@@ -368,7 +373,12 @@ async function refresh(){
     // Parsed and stripped of scripts, foreignObject and on* handlers, its CSS scoped to the
     // drawing (pick.js): the drawing is shown, never run, and can't restyle the page.
     const el = svgPick.parse(svg);
-    if (el) stage.replaceChildren(svgPick.scoped(el)); else stage.replaceChildren();
+    if (el) {
+      stage.replaceChildren(svgPick.scoped(el));
+      svgPick.matchResvgFonts(el);  // the fonts the PNG used (pick.js): the two views agree
+    } else {
+      stage.replaceChildren();
+    }
     applyScale();
     if (window.svgFeedback) window.svgFeedback.afterRender();
   }

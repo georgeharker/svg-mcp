@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import http.client
 import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -654,3 +655,42 @@ class TestHardening:
             pass  # the server closed the connection: the thread is free either way
         finally:
             conn.close()
+
+
+@pytest.mark.skipif(shutil.which("resvg") is None, reason="needs the resvg CLI")
+def test_the_page_uses_resvgs_own_font_defaults() -> None:
+    """pick.js retags text with the fonts resvg uses for the PNG, and the page resets
+    unstyled text to resvg's default family and size. Both copies must match resvg's own
+    defaults, read from `resvg --help` (svg-mcp passes resvg no font settings)."""
+    import re
+    import subprocess
+
+    helptext = subprocess.run(
+        ["resvg", "--help"], capture_output=True, text=True, timeout=30, check=False
+    ).stdout
+    defaults = {
+        flag: re.search(rf"--{flag}\s.*?\[default: ([^\]]+)\]", helptext, re.S)
+        for flag in (
+            "font-family",
+            "serif-family",
+            "sans-serif-family",
+            "monospace-family",
+            "cursive-family",
+            "fantasy-family",
+            "font-size",
+        )
+    }
+    resvg = {k: m.group(1) for k, m in defaults.items() if m is not None}
+    assert len(resvg) == len(defaults), resvg
+    page = preview._page_template()
+    generic = {
+        "serif": resvg["serif-family"],
+        "'sans-serif'": resvg["sans-serif-family"],
+        "monospace": resvg["monospace-family"],
+        "cursive": resvg["cursive-family"],
+        "fantasy": resvg["fantasy-family"],
+    }
+    for key, family in generic.items():
+        assert f"{key}: '{family}'" in page, (key, family)
+    assert f"const RESVG_DEFAULT_FAMILY = '{resvg['font-family']}';" in page
+    assert f'font-family: "{resvg["font-family"]}"; font-size: {resvg["font-size"]}px;' in page

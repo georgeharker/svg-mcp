@@ -72,6 +72,34 @@
     return box;
   }
 
+  // The browser and resvg (the PNG) load the same installed font files, so text matches
+  // wherever they pick the same family. They differ only on names they resolve differently:
+  // generic families (resvg's defaults, `resvg --help`) and names resvg doesn't know
+  // (system-ui and friends: it falls through to the next name in the list). Retag each text
+  // element with the family list resvg effectively used, so the browser lays the text out in
+  // the same font: the highlight sits on the letters you see, and picking matches the PNG.
+  // The browser still renders the text itself. Keep in step with the renderer: svg-mcp
+  // passes resvg no font settings, so these defaults are resvg's own.
+  const RESVG_GENERIC = {
+    serif: 'Times New Roman', 'sans-serif': 'Arial', monospace: 'Courier New',
+    cursive: 'Comic Sans MS', fantasy: 'Impact',
+  };
+  // No font-family at all (preview.html's .svgmcp-scope also resets the inherited family and
+  // size to resvg's Times New Roman at 12, so the page's own font never leaks in).
+  const RESVG_DEFAULT_FAMILY = 'Times New Roman';
+  const RESVG_UNKNOWN = /^(system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|emoji|math|fangsong)$/i;
+
+  function matchResvgFonts(svg) {
+    for (const el of svg.querySelectorAll('text, tspan, textPath')) {
+      const names = getComputedStyle(el).fontFamily.split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter((s) => s && !RESVG_UNKNOWN.test(s))
+        .map((s) => RESVG_GENERIC[s.toLowerCase()] || s);
+      el.style.fontFamily = (names.length ? names : [RESVG_DEFAULT_FAMILY])
+        .map((s) => '"' + s.replace(/"/g, '') + '"').join(', ');
+    }
+  }
+
   // The owning facade of an element in a picking layer, with a finer part where there is
   // one (a donut slice). Ids live in data-src on the layers (they must not clash with the
   // visible drawing's ids).
@@ -177,6 +205,8 @@
     const exact = make('pick-exact');
     const tol = make('pick-tol');
     if (!exact || !tol) return null;
+    matchResvgFonts(exact);
+    matchResvgFonts(tol);
     for (const g of tol.querySelectorAll(GEOMETRY)) {
       const cs = getComputedStyle(g);
       // Only CLOSED shapes count inside (a hollow box is clickable in its middle). An open
@@ -309,5 +339,5 @@
     return g;
   }
 
-  window.svgPick = { parse, scoped, layers, clearLayers, pickAt, pickRect, toDoc, fromDoc, find, outline, ownerOf };
+  window.svgPick = { parse, scoped, matchResvgFonts, layers, clearLayers, pickAt, pickRect, toDoc, fromDoc, find, outline, ownerOf };
 })();
