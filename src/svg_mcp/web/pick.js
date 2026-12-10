@@ -325,10 +325,35 @@
 
   // Draw an outline of one object in the highlight layer, using its real geometry: a copy
   // placed by the object's full transform, every shape stroked and unfilled.
+  // What an outline copy must keep from its original's COMPUTED style: everything that
+  // decides where text and shapes sit. The highlight layer is outside the drawing's CSS
+  // scope (so a drawing can't hide the highlights), so a copy styled only by the drawing's
+  // CSS (theme classes: a title's size and weight, a label's baseline) would otherwise
+  // fall back to the page's defaults and draw too small, in the wrong place.
+  const LAYOUT_PROPS = [
+    'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant',
+    'font-kerning', 'letter-spacing', 'word-spacing', 'text-anchor', 'dominant-baseline',
+    'alignment-baseline', 'baseline-shift', 'writing-mode', 'direction', 'unicode-bidi',
+    'white-space', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'd',
+    'display', 'visibility',
+  ];
+  function freezeLayout(src, copy) {
+    const from = [src, ...src.querySelectorAll('*')];
+    const to = [copy, ...copy.querySelectorAll('*')];
+    for (let i = 0; i < from.length && i < to.length; i++) {
+      const cs = getComputedStyle(from[i]);
+      for (const prop of LAYOUT_PROPS) {
+        const value = cs.getPropertyValue(prop);
+        if (value) to[i].style.setProperty(prop, value);
+      }
+    }
+  }
+
   function outline(L, id, cls) {
     const src = find(L, id);
     if (!src) return null;
     const copy = src.cloneNode(true);
+    freezeLayout(src, copy);
     copy.removeAttribute('transform');
     const m = L.exact.getScreenCTM().inverse().multiply(src.getScreenCTM());
     const g = document.createElementNS(SVG_NS, 'g');
